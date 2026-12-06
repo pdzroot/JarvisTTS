@@ -13,7 +13,7 @@
  * - BACKEND_API_KEY (Recommended Secret) Must match API_KEY set on Render to block direct Render bypass
  */
 
-const ALLOWED_PATHS = new Set(["/", "/health", "/audio", "/audio/stream", "/speak"]);
+const ALLOWED_PATHS = new Set(["/", "/health", "/api-info", "/audio", "/audio/stream", "/speak"]);
 
 const SECURITY_HEADERS = {
   "X-Content-Type-Options": "nosniff",

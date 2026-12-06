@@ -8,4 +8,4 @@ keep_vars = true
 crons = ["*/10 * * * *"]
 
 [vars]
-RENDER_URL = "https://jarvistts.onrender.com"
+RENDER_URL = "https://aihelpagent-geniustts.hf.space"

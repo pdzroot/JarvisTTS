@@ -7,8 +7,8 @@
  * 4. Respects private no-store Cache-Control (never caches private user conversations)
  */
 
-const DEFAULT_RENDER_URL = "https://jarvistts.onrender.com";
-const ALLOWED_PATHS = new Set(["/", "/health", "/audio", "/audio/stream", "/speak"]);
+const DEFAULT_RENDER_URL = "https://aihelpagent-geniustts.hf.space";
+const ALLOWED_PATHS = new Set(["/", "/health", "/api-info", "/audio", "/audio/stream", "/speak"]);
 
 const SECURITY_HEADERS = {
   "X-Content-Type-Options": "nosniff",
