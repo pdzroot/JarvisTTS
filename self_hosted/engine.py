@@ -5,10 +5,15 @@
 Zero external TTS API calls (no Microsoft / Google / ElevenLabs dependency).
 """
 
+import os
+
+# Ensure Hugging Face Hub / Kokoro caches write to writable /tmp inside Gradio Spaces
+os.environ.setdefault("HF_HOME", "/tmp/hf_cache")
+os.makedirs(os.environ["HF_HOME"], exist_ok=True)
+
 import asyncio
 import io
 import logging
-import os
 import threading
 import wave
 from pathlib import Path
@@ -107,6 +112,14 @@ PIPER_VOICES: Dict[str, Dict[str, str]] = {
         "female": "hi/hi_IN/priyamvada/medium/hi_IN-priyamvada-medium.onnx",
         "male": "hi/hi_IN/rohan/medium/hi_IN-rohan-medium.onnx",
     },
+    "english_piper": {
+        "female": "en/en_US/amy/medium/en_US-amy-medium.onnx",
+        "male": "en/en_GB/alan/medium/en_GB-alan-medium.onnx",
+    },
+    "english_uk_piper": {
+        "female": "en/en_GB/cori/medium/en_GB-cori-medium.onnx",
+        "male": "en/en_GB/alan/medium/en_GB-alan-medium.onnx",
+    },
 }
 
 
@@ -156,6 +169,7 @@ class SelfHostedTTSEngine:
                 self._kokoro_pipelines[lang_code] = KPipeline(
                     lang_code=lang_code,
                     repo_id=KOKORO_REPO,
+                    device="cpu",
                 )
             return self._kokoro_pipelines[lang_code]
 
@@ -252,7 +266,13 @@ class SelfHostedTTSEngine:
             lang_code, voice_map = KOKORO_VOICES[lang]
             voice_id = voice_map[normalized_gender]
             spoken_text = normalize_hinglish_for_hindi(cleaned) if lang == "hindi" else cleaned
-            return self._synthesize_kokoro_wav(spoken_text, lang_code, voice_id, speed)
+            try:
+                return self._synthesize_kokoro_wav(spoken_text, lang_code, voice_id, speed)
+            except Exception:
+                logger.exception("Kokoro failed for lang=%s; falling back to Piper", lang)
+                fallback_key = f"{lang}_piper"
+                piper_map = PIPER_VOICES.get(fallback_key, PIPER_VOICES["hindi_piper"])
+                return self._synthesize_piper_wav(spoken_text, piper_map[normalized_gender], speed)
 
         piper_map = PIPER_VOICES.get(lang, PIPER_VOICES["hindi_piper"])
         model_rel_path = piper_map[normalized_gender]
