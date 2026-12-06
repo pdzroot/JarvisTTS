@@ -6,10 +6,14 @@ Jarvis 100% Self-Hosted TTS Server (Gradio + FastAPI for Hugging Face Free Tier)
 - Keeps exact API routes: /health, GET/POST /audio, /speak, POST /audio/stream
 """
 
+import os
+
+# Disable Gradio's internal Node.js SSR server BEFORE importing gradio so port 7860 doesn't conflict with uvicorn
+os.environ["GRADIO_SSR_MODE"] = "False"
+
 import asyncio
 import hmac
 import logging
-import os
 import tempfile
 import time
 from collections import defaultdict, deque
@@ -29,7 +33,7 @@ logging.basicConfig(level=logging.INFO)
 
 API_KEY = os.getenv("API_KEY", "").strip()
 ENABLE_DOCS = os.getenv("ENABLE_DOCS", "false").lower() == "true"
-PRELOAD_MODELS = os.getenv("PRELOAD_MODELS", "true").lower() == "true"
+PRELOAD_MODELS = os.getenv("PRELOAD_MODELS", "false").lower() == "true"
 RATE_LIMIT_PER_MIN = int(os.getenv("RATE_LIMIT_PER_MIN", "40"))
 MAX_TRACKED_IPS = 2000
 
