@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
 """
-Jarvis 100% Self-Hosted TTS API Server (FastAPI for Hugging Face Spaces / Docker)
+Jarvis 100% Self-Hosted TTS Server (Gradio + FastAPI for Hugging Face Free Tier)
 - Powered purely by Kokoro-82M + Piper ONNX (Zero Microsoft / External APIs)
-- Drop-in replacement behind your Cloudflare Worker (geniustts.hexpiyush.workers.dev)
-- Hardened: constant-time API_KEY auth, per-IP rate limit, private no-store headers
+- Works on Hugging Face Free Gradio Spaces (no Paid Docker required)
+- Keeps exact API routes: /health, GET/POST /audio, /speak, POST /audio/stream
 """
 
 import asyncio
 import hmac
 import logging
 import os
+import tempfile
 import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from typing import Optional
 
+import gradio as gr
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
@@ -36,6 +38,7 @@ ALLOWED_ORIGINS = [o.strip() for o in raw_origins.split(",") if o.strip()] or ["
 
 engine = SelfHostedTTSEngine()
 _rate_buckets: dict[str, deque[float]] = defaultdict(deque)
+API_PREFIXES = ("/audio", "/speak", "/health", "/api-info")
 
 
 @asynccontextmanager
@@ -45,9 +48,9 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(
+fastapi_app = FastAPI(
     title="Jarvis 100% Self-Hosted TTS API",
-    version="3.0.0",
+    version="3.1.0",
     description="Zero-third-party neural TTS powered by Kokoro-82M + Piper ONNX",
     docs_url="/docs" if ENABLE_DOCS else None,
     redoc_url="/redoc" if ENABLE_DOCS else None,
@@ -55,7 +58,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.add_middleware(
+fastapi_app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
     allow_credentials=False,
@@ -64,12 +67,14 @@ app.add_middleware(
 )
 
 
-@app.middleware("http")
+@fastapi_app.middleware("http")
 async def add_security_headers(request: Request, call_next):
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
+    # Keep Gradio UI embeddable inside Hugging Face Space iframe, lock down API routes
+    if request.url.path.startswith(API_PREFIXES):
+        response.headers["X-Frame-Options"] = "DENY"
     return response
 
 
@@ -163,9 +168,11 @@ async def _synthesize(
     )
 
 
-@app.get("/")
-async def root():
-    supported = sorted(set(list(KOKORO_VOICES.keys()) + [k for k in PIPER_VOICES.keys() if k != "hindi_piper"]))
+@fastapi_app.get("/api-info")
+async def api_info():
+    supported = sorted(
+        set(list(KOKORO_VOICES.keys()) + [k for k in PIPER_VOICES.keys() if k != "hindi_piper"])
+    )
     return {
         "status": "online",
         "engine": "100% Self-Hosted (Kokoro-82M + Piper ONNX)",
@@ -176,13 +183,13 @@ async def root():
     }
 
 
-@app.get("/health")
+@fastapi_app.get("/health")
 async def health():
     return {"status": "ok", "engine": "self-hosted"}
 
 
-@app.get("/audio")
-@app.get("/speak")
+@fastapi_app.get("/audio")
+@fastapi_app.get("/speak")
 async def audio_get(
     request: Request,
     text: str = Query(..., min_length=1, max_length=2000),
@@ -202,8 +209,8 @@ async def audio_get(
     return await _synthesize(text, selected_voice, emotion, rate, gender, format)
 
 
-@app.post("/audio")
-@app.post("/speak")
+@fastapi_app.post("/audio")
+@fastapi_app.post("/speak")
 async def audio_post(
     request: Request,
     payload: TTSRequest,
@@ -224,7 +231,7 @@ async def audio_post(
     )
 
 
-@app.post("/audio/stream")
+@fastapi_app.post("/audio/stream")
 async def audio_stream_post(
     request: Request,
     payload: TTSRequest,
@@ -260,3 +267,74 @@ async def audio_stream_post(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+# ---------------- GRADIO TEST UI (Mounted at "/") ----------------
+async def ui_generate_tts(text: str, voice: str, emotion: str, gender: str, api_key_input: str):
+    if API_KEY:
+        provided = (api_key_input or "").strip()
+        if not provided or not hmac.compare_digest(provided, API_KEY):
+            raise gr.Error("Invalid API Key! Enter your Space API_KEY to test.")
+    if not text or not text.strip():
+        raise gr.Error("Please enter some text first.")
+
+    audio_bytes = await engine.generate_audio_bytes_async(
+        text=text,
+        voice=voice,
+        emotion=emotion,
+        gender=gender,
+        output_format="mp3",
+    )
+    with tempfile.NamedTemporaryFile(dir="/tmp", suffix=".mp3", delete=False) as tmp:
+        tmp.write(audio_bytes)
+        return tmp.name
+
+
+with gr.Blocks(title="Genius 100% Self-Hosted TTS") as demo:
+    gr.Markdown(
+        "# 🎙️ Genius 100% Self-Hosted TTS\n"
+        "Powered by **Kokoro-82M** (Hindi/English) + **Piper ONNX** (Nepali & Regional Indian Languages). "
+        "Zero external TTS APIs."
+    )
+    with gr.Row():
+        text_box = gr.Textbox(
+            label="Text to Speak",
+            value="हेलो बाबू, अब यह आवाज़ पूरी तरह हमारे अपने सर्वर से आ रही है!",
+            lines=3,
+        )
+    with gr.Row():
+        voice_dd = gr.Dropdown(
+            label="Language / Voice",
+            choices=["auto", "hindi", "nepali", "english", "bengali", "tamil", "telugu", "marathi", "gujarati", "kannada", "malayalam", "urdu"],
+            value="auto",
+        )
+        emotion_dd = gr.Dropdown(
+            label="Emotion",
+            choices=["normal", "happy", "playful", "romantic", "sad"],
+            value="normal",
+        )
+        gender_dd = gr.Dropdown(
+            label="Gender",
+            choices=["female", "male"],
+            value="female",
+        )
+    api_key_box = gr.Textbox(
+        label="API Key (Required only if API_KEY secret is set)",
+        type="password",
+        placeholder="Leave blank if no API_KEY secret set",
+    )
+    speak_btn = gr.Button("Generate Voice", variant="primary")
+    audio_out = gr.Audio(label="Generated Speech", type="filepath")
+
+    speak_btn.click(
+        fn=ui_generate_tts,
+        inputs=[text_box, voice_dd, emotion_dd, gender_dd, api_key_box],
+        outputs=audio_out,
+    )
+
+app = gr.mount_gradio_app(fastapi_app, demo, path="/")
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("PORT", "7860")))

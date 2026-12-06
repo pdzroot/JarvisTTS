@@ -27,7 +27,7 @@ from text_utils import (
 
 logger = logging.getLogger("self_hosted_tts")
 
-MODELS_DIR = Path(os.getenv("MODELS_DIR", "/app/models"))
+MODELS_DIR = Path(os.getenv("MODELS_DIR", "/tmp/jarvis_models"))
 KOKORO_REPO = os.getenv("KOKORO_REPO", "hexgrad/Kokoro-82M")
 PIPER_REPO = os.getenv("PIPER_REPO", "rhasspy/piper-voices")
 
