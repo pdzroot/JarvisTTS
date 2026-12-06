@@ -30,8 +30,8 @@ ALLOW_PUBLIC_CACHE = os.getenv("ALLOW_PUBLIC_CACHE", "false").lower() == "true"
 RATE_LIMIT_PER_MIN = int(os.getenv("RATE_LIMIT_PER_MIN", "40"))
 MAX_TRACKED_IPS = 2000
 
-raw_origins = os.getenv("ALLOWED_ORIGINS", "*").strip()
-ALLOWED_ORIGINS = [o.strip() for o in raw_origins.split(",") if o.strip()] or ["*"]
+raw_origins = os.getenv("ALLOWED_ORIGINS", "").strip()
+ALLOWED_ORIGINS = [o.strip() for o in raw_origins.split(",") if o.strip()]
 
 # Natural speed modulation without pitch shift so voice never sounds metallic/robotic
 EMOTION_RATE_MAP = {

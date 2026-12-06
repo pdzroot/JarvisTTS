@@ -21,19 +21,30 @@ const SECURITY_HEADERS = {
   "Referrer-Policy": "no-referrer",
 };
 
-const CORS_HEADERS = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, x-api-key, Authorization",
-};
+function buildCorsHeaders(request, env) {
+  const allowedOrigin = (env.ALLOWED_ORIGIN || "").trim();
+  const reqOrigin = (request?.headers?.get("Origin") || "").trim();
+  if (!allowedOrigin || !reqOrigin) {
+    return {};
+  }
+  if (allowedOrigin === "*" || allowedOrigin.split(",").map((s) => s.trim()).includes(reqOrigin)) {
+    return {
+      "Access-Control-Allow-Origin": allowedOrigin === "*" ? "*" : reqOrigin,
+      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type, x-api-key, Authorization",
+      "Vary": "Origin",
+    };
+  }
+  return {};
+}
 
-function jsonResponse(data, status = 200) {
+function jsonResponse(data, status = 200, corsHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       "Content-Type": "application/json",
       ...SECURITY_HEADERS,
-      ...CORS_HEADERS,
+      ...corsHeaders,
     },
   });
 }
@@ -87,29 +98,31 @@ function stripOriginHeaders(headers) {
 
 export default {
   async fetch(request, env, ctx) {
+    const corsHeaders = buildCorsHeaders(request, env);
+
     if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: { ...SECURITY_HEADERS, ...CORS_HEADERS } });
+      return new Response(null, { status: 204, headers: { ...SECURITY_HEADERS, ...corsHeaders } });
     }
 
     if (request.method !== "GET" && request.method !== "POST") {
-      return jsonResponse({ error: "Method not allowed" }, 405);
+      return jsonResponse({ error: "Method not allowed" }, 405, corsHeaders);
     }
 
     const renderBase = getRenderBaseUrl(env);
     if (!renderBase) {
-      return jsonResponse({ error: "Gateway configuration error" }, 500);
+      return jsonResponse({ error: "Gateway configuration error" }, 500, corsHeaders);
     }
 
     const url = new URL(request.url);
 
     // Public health check on Worker itself (never exposes renderBase URL)
     if (url.pathname === "/worker-health") {
-      return jsonResponse({ status: "ok", gateway: "cloudflare-worker" });
+      return jsonResponse({ status: "ok", gateway: "cloudflare-worker" }, 200, corsHeaders);
     }
 
     // Block scanners/probes on unknown paths at the edge
     if (!ALLOWED_PATHS.has(url.pathname)) {
-      return jsonResponse({ error: "Not found" }, 404);
+      return jsonResponse({ error: "Not found" }, 404, corsHeaders);
     }
 
     // Protect all TTS endpoints with APP_API_KEY if configured
@@ -117,7 +130,7 @@ export default {
       (url.pathname === "/audio" || url.pathname === "/audio/stream" || url.pathname === "/speak") &&
       !(await isAuthorized(request, url, env))
     ) {
-      return jsonResponse({ error: "Unauthorized" }, 401);
+      return jsonResponse({ error: "Unauthorized" }, 401, corsHeaders);
     }
 
     // Normalize upstream URL and strip ?key= so secret keys are never forwarded in URL query strings
@@ -135,7 +148,7 @@ export default {
         const hitHeaders = new Headers(cached.headers);
         stripOriginHeaders(hitHeaders);
         Object.entries(SECURITY_HEADERS).forEach(([k, v]) => hitHeaders.set(k, v));
-        Object.entries(CORS_HEADERS).forEach(([k, v]) => hitHeaders.set(k, v));
+        Object.entries(corsHeaders).forEach(([k, v]) => hitHeaders.set(k, v));
         hitHeaders.set("X-Cache", "HIT");
         return new Response(cached.body, { status: cached.status, headers: hitHeaders });
       }
@@ -164,13 +177,13 @@ export default {
     try {
       upstreamRes = await fetch(upstreamUrl.toString(), upstreamInit);
     } catch (_) {
-      return jsonResponse({ error: "Upstream service temporarily unavailable" }, 502);
+      return jsonResponse({ error: "Upstream service temporarily unavailable" }, 502, corsHeaders);
     }
 
     const resHeaders = new Headers(upstreamRes.headers);
     stripOriginHeaders(resHeaders);
     Object.entries(SECURITY_HEADERS).forEach(([k, v]) => resHeaders.set(k, v));
-    Object.entries(CORS_HEADERS).forEach(([k, v]) => resHeaders.set(k, v));
+    Object.entries(corsHeaders).forEach(([k, v]) => resHeaders.set(k, v));
     resHeaders.set("X-Cache", "MISS");
 
     const response = new Response(upstreamRes.body, {
@@ -192,10 +205,15 @@ export default {
     const renderBase = getRenderBaseUrl(env);
     if (!renderBase) return;
 
+    const headers = { "User-Agent": "JarvisTTS-Cloudflare-KeepAlive" };
+    if (env.BACKEND_API_KEY) {
+      headers["x-api-key"] = env.BACKEND_API_KEY;
+    }
+
     ctx.waitUntil(
       fetch(`${renderBase}/health`, {
         method: "GET",
-        headers: { "User-Agent": "JarvisTTS-Cloudflare-KeepAlive" },
+        headers,
       }).catch(() => null)
     );
   },

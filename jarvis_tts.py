@@ -281,17 +281,27 @@ class JarvisTTS:
         )
 
     async def stream_audio_chunks_async(self, text: str, voice: str = None, rate: str = None, pitch: str = "+0Hz", gender: str = "female"):
-        """Yield raw MP3 chunks live as edge-tts produces them (~0.4-0.8s TTFB)."""
-        communicate = self._build_communicate(text, voice=voice, rate=rate, pitch=pitch, gender=gender)
-        emitted = False
-        async for chunk in communicate.stream():
-            if chunk["type"] == "audio":
-                data = chunk["data"]
-                if data:
-                    emitted = True
-                    yield data
-        if not emitted:
-            raise RuntimeError("TTS engine se koi audio receive nahi hui.")
+        """Yield raw MP3 chunks live as edge-tts produces them (~0.4-0.8s TTFB), with 1 automatic clean retry."""
+        last_exc = None
+        for attempt in range(2):
+            communicate = self._build_communicate(text, voice=voice, rate=rate, pitch=pitch, gender=gender)
+            emitted = False
+            try:
+                async for chunk in communicate.stream():
+                    if chunk["type"] == "audio":
+                        data = chunk["data"]
+                        if data:
+                            emitted = True
+                            yield data
+                if emitted:
+                    return
+                last_exc = RuntimeError("TTS engine se koi audio receive nahi hui.")
+            except Exception as exc:
+                last_exc = exc
+                if emitted or attempt == 1:
+                    raise
+            await asyncio.sleep(0.15)
+        raise last_exc or RuntimeError("TTS engine failed.")
 
     async def generate_audio_bytes_async(self, text: str, voice: str = None, rate: str = None, pitch: str = "+0Hz", gender: str = "female") -> bytes:
         """Generate MP3 audio directly in memory for low-latency API streaming."""
