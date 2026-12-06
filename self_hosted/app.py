@@ -37,7 +37,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from engine import KOKORO_VOICES, PIPER_VOICES, SelfHostedTTSEngine
+from engine import PIPER_VOICES, SelfHostedTTSEngine
 
 logger = logging.getLogger("self_hosted_app")
 logging.basicConfig(level=logging.INFO)
@@ -186,11 +186,11 @@ async def _synthesize(
 @fastapi_app.get("/api-info")
 async def api_info():
     supported = sorted(
-        set(list(KOKORO_VOICES.keys()) + [k for k in PIPER_VOICES.keys() if k != "hindi_piper"])
+        set(["hindi", "english", "english_uk"] + [k for k in PIPER_VOICES.keys() if not k.endswith("_piper")])
     )
     return {
         "status": "online",
-        "engine": "100% Self-Hosted (Kokoro-82M + Piper ONNX)",
+        "engine": "100% Self-Hosted (Indus Pocket TTS + Piper ONNX)",
         "external_tts_api": "none",
         "supported_languages": supported,
         "supported_genders": ["female", "male"],
@@ -307,8 +307,8 @@ def ui_generate_tts(text: str, voice: str, emotion: str, gender: str, api_key_in
 
 with gr.Blocks(title="Genius 100% Self-Hosted TTS") as demo:
     gr.Markdown(
-        "# 🎙️ Genius 100% Self-Hosted TTS\n"
-        "Powered by **Kokoro-82M** (Hindi/English) + **Piper ONNX** (Nepali & Regional Indian Languages). "
+        "# 🎙️ Genius 100% Self-Hosted TTS (Inaya Hinglish + Piper)\n"
+        "Powered by **Indus-Labs/indus-pocket-tts** (Hindi, Hinglish & Indian English) + **Piper ONNX** (Nepali & Regional Indian Languages). "
         "Zero external TTS APIs."
     )
     with gr.Row():

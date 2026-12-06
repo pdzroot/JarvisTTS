@@ -12,8 +12,8 @@ pinned: false
 
 Is engine me **Microsoft (`edge-tts`) ya koi external company use nahi hoti** — poora neural AI TTS aapke apne server par chalta hai:
 
-- **Hindi & English:** **Kokoro-82M** (`hexgrad/Kokoro-82M`)
-- **Nepali + 8 Indian Languages:** **Piper ONNX** (`rhasspy/piper-voices`)
+- **Hindi, Hinglish & Indian English (Female - Inaya):** **Indus-Labs/indus-pocket-tts** (`kyutai/pocket-tts` INT8 CPU, 51 ms latency)
+- **Nepali + 8 Indian Languages & Male Voices:** **Piper ONNX** (`rhasspy/piper-voices`)
 - **Custom API Endpoints:** `/health`, `GET/POST /audio`, `POST /audio/stream`, `/api-info` + Gradio Web UI at `/`
 
 ---

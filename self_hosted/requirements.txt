@@ -1,11 +1,9 @@
 gradio>=5.0.0
 torch>=2.2.0
-kokoro>=0.9.4
-misaki[en]>=0.9.4
-spacy>=3.7.0
-en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
+pocket-tts @ git+https://github.com/kyutai-labs/pocket-tts@0c2db3b
 piper-tts>=1.2.0
 soundfile>=0.12.1
+scipy>=1.11.0
 numpy>=1.26.0
 huggingface_hub>=0.25.0
 fastapi>=0.115.0

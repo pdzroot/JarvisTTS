@@ -1,19 +1,21 @@
 """
 100% Self-Hosted Open-Source Multilingual TTS Engine
-- Hindi & English: Kokoro-82M (hexgrad/Kokoro-82M) - natural, expressive neural voice
-- Nepali & Regional Indian Languages: Piper ONNX (rhasspy/piper-voices)
+- Hindi, Hinglish & Indian English (Female - Inaya): Indus-Labs/indus-pocket-tts (INT8 CPU, 24kHz)
+- Nepali, Regional Indian Languages & Male Voices: Piper ONNX (rhasspy/piper-voices)
 Zero external TTS API calls (no Microsoft / Google / ElevenLabs dependency).
 """
 
 import os
 
-# Ensure Hugging Face Hub / Kokoro caches write to writable /tmp inside Gradio Spaces
+# Ensure Hugging Face Hub caches write to writable /tmp inside Gradio Spaces
 os.environ.setdefault("HF_HOME", "/tmp/hf_cache")
 os.makedirs(os.environ["HF_HOME"], exist_ok=True)
 
 import asyncio
 import io
 import logging
+import re
+import sys
 import threading
 import wave
 from pathlib import Path
@@ -21,7 +23,7 @@ from typing import Dict, Optional, Tuple
 
 import numpy as np
 import soundfile as sf
-from huggingface_hub import hf_hub_download
+from huggingface_hub import hf_hub_download, snapshot_download
 
 from text_utils import (
     detect_language,
@@ -33,12 +35,21 @@ from text_utils import (
 logger = logging.getLogger("self_hosted_tts")
 
 MODELS_DIR = Path(os.getenv("MODELS_DIR", "/tmp/jarvis_models"))
-KOKORO_REPO = os.getenv("KOKORO_REPO", "hexgrad/Kokoro-82M")
+INDUS_REPO = os.getenv("INDUS_REPO", "Indus-Labs/indus-pocket-tts")
 PIPER_REPO = os.getenv("PIPER_REPO", "rhasspy/piper-voices")
+INDUS_SAMPLE_RATE = 24000
+INDUS_MAX_TOKENS = 80
+
+_ID_WORDS = r"(?:नंबर|नम्बर|नं\.?|संख्या|क्रमांक|आईडी|ओटीपी|पिन|कोड|खाता|अकाउंट|number|no\.?|id|otp|pin|code|account|a/c|ref)"
+_AMOUNT_BEFORE = r"(?:₹|rs\.?|inr|रु\.?)\s*$"
+_AMOUNT_AFTER = r"^\s*(?:रुपये|रुपए|रुपया|रु\.?|rupees?|rs\.?|/-)"
+_EN_DIGITS = "zero one two three four five six seven eight nine".split()
 
 LANG_ALIASES = {
     "hi": "hindi",
     "hindi": "hindi",
+    "hinglish": "hindi",
+    "inaya": "hindi",
     "ne": "nepali",
     "np": "nepali",
     "nepali": "nepali",
@@ -63,12 +74,6 @@ LANG_ALIASES = {
     "malayalam": "malayalam",
     "ur": "urdu",
     "urdu": "urdu",
-}
-
-KOKORO_VOICES: Dict[str, Tuple[str, Dict[str, str]]] = {
-    "hindi": ("h", {"female": "hf_alpha", "male": "hm_omega"}),
-    "english": ("a", {"female": "af_heart", "male": "am_adam"}),
-    "english_uk": ("b", {"female": "bf_emma", "male": "bm_george"}),
 }
 
 PIPER_VOICES: Dict[str, Dict[str, str]] = {
@@ -155,23 +160,105 @@ async def wav_bytes_to_mp3(wav_bytes: bytes) -> bytes:
 class SelfHostedTTSEngine:
     def __init__(self):
         MODELS_DIR.mkdir(parents=True, exist_ok=True)
-        self._kokoro_pipelines: Dict[str, object] = {}
+        self._indus_dir = MODELS_DIR / "indus-pocket-tts"
+        self._indus_model = None
+        self._indus_voice = None
+        self._hi_normalizer = None
+        self._en_normalizer = None
         self._piper_voices: Dict[str, object] = {}
-        self._kokoro_lock = threading.Lock()
+        self._indus_load_lock = threading.Lock()
+        self._indus_infer_lock = threading.Lock()
         self._piper_lock = threading.Lock()
 
-    def _get_kokoro_pipeline(self, lang_code: str):
-        with self._kokoro_lock:
-            if lang_code not in self._kokoro_pipelines:
-                from kokoro import KPipeline
+    def _ensure_indus_loaded(self):
+        with self._indus_load_lock:
+            if self._indus_model is not None and self._indus_voice is not None:
+                return
 
-                logger.info("Loading Kokoro-82M pipeline for lang_code=%s", lang_code)
-                self._kokoro_pipelines[lang_code] = KPipeline(
-                    lang_code=lang_code,
-                    repo_id=KOKORO_REPO,
-                    device="cpu",
-                )
-            return self._kokoro_pipelines[lang_code]
+            logger.info("Downloading/loading Indus-Labs/indus-pocket-tts...")
+            snapshot_download(
+                repo_id=INDUS_REPO,
+                local_dir=str(self._indus_dir),
+                ignore_patterns=["samples/*", "*.mp3"],
+            )
+
+            indus_str = str(self._indus_dir)
+            if indus_str not in sys.path:
+                sys.path.insert(0, indus_str)
+
+            cfg_src = self._indus_dir / "config.yaml"
+            cfg_resolved = self._indus_dir / "config_resolved.yaml"
+            cfg_text = cfg_src.read_text(encoding="utf-8").replace("hf://__REPO__", indus_str)
+            cfg_resolved.write_text(cfg_text, encoding="utf-8")
+
+            import torch
+            from pocket_tts.models.tts_model import TTSModel
+            from normalizer.base_normalizer import create_normalizer
+
+            torch.set_num_threads(int(os.getenv("OMP_NUM_THREADS", "2")))
+            use_int8 = os.getenv("INDUS_INT8", "true").lower() == "true"
+
+            model = TTSModel.load_model(config=str(cfg_resolved), quantize=use_int8)
+            model.has_voice_cloning = False
+            voice_state = model.get_state_for_audio_prompt(
+                str(self._indus_dir / "voices" / "inaya.safetensors")
+            )
+
+            self._hi_normalizer = create_normalizer("hi-IN")
+            self._en_normalizer = create_normalizer("en-IN")
+            self._indus_model = model
+            self._indus_voice = voice_state
+            logger.info("Indus Pocket TTS (Inaya) loaded successfully (int8=%s)", use_int8)
+
+    def _spell_identifiers(self, text: str, lang: str) -> str:
+        from normalizer.hi_normalizer import say_hindi_digits
+
+        def repl(m):
+            before, digits, after = text[: m.start()], m.group(0), text[m.end() :]
+            if re.search(_AMOUNT_BEFORE, before, re.I) or re.search(_AMOUNT_AFTER, after, re.I):
+                return digits
+            after_id_word = re.search(_ID_WORDS + r"\s*[:#-]?\s*$", before, re.I)
+            if after_id_word or len(digits) >= 5:
+                if lang == "english":
+                    return " ".join(_EN_DIGITS[int(d)] for d in digits)
+                return say_hindi_digits(digits)
+            return digits
+
+        return re.sub(r"(?<![\d,.])\d{3,}(?![\d,.])", repl, text)
+
+    def _normalize_for_indus(self, text: str, lang: str) -> str:
+        if lang == "english":
+            spelled = self._spell_identifiers(text, "english")
+            return self._en_normalizer.normalize(spelled)
+
+        # Convert common romanised Hinglish words to Devanagari while preserving English words
+        hinglish_ready = normalize_hinglish_for_hindi(text)
+        spelled = self._spell_identifiers(hinglish_ready, "hindi")
+        return self._hi_normalizer.normalize(spelled)
+
+    def _synthesize_indus_wav(self, text: str, lang: str) -> bytes:
+        self._ensure_indus_loaded()
+        spoken_text = self._normalize_for_indus(text, lang)
+
+        audio_chunks = []
+        with self._indus_infer_lock:
+            for chunk in self._indus_model.generate_audio_stream(
+                model_state=self._indus_voice,
+                text_to_generate=spoken_text,
+                max_tokens=INDUS_MAX_TOKENS,
+            ):
+                if chunk is not None:
+                    arr = chunk.detach().cpu().numpy().astype(np.float32)
+                    if arr.size > 0:
+                        audio_chunks.append(arr)
+
+        if not audio_chunks:
+            raise RuntimeError("Indus Pocket TTS returned empty audio.")
+
+        full_audio = np.concatenate(audio_chunks)
+        buf = io.BytesIO()
+        sf.write(buf, full_audio, INDUS_SAMPLE_RATE, format="WAV", subtype="PCM_16")
+        return buf.getvalue()
 
     def _get_piper_voice(self, model_rel_path: str):
         with self._piper_lock:
@@ -195,29 +282,6 @@ class SelfHostedTTSEngine:
                 )
             return self._piper_voices[model_rel_path]
 
-    def warmup(self) -> None:
-        """Preload primary Hindi & English Kokoro pipelines in background."""
-        for code in ("h", "a"):
-            try:
-                self._get_kokoro_pipeline(code)
-            except Exception:
-                logger.exception("Warmup failed for Kokoro lang_code=%s", code)
-
-    def _synthesize_kokoro_wav(self, text: str, lang_code: str, voice_id: str, speed: float) -> bytes:
-        pipeline = self._get_kokoro_pipeline(lang_code)
-        audio_chunks = []
-        for _, _, chunk in pipeline(text, voice=voice_id, speed=speed):
-            if chunk is not None and len(chunk) > 0:
-                audio_chunks.append(np.asarray(chunk, dtype=np.float32))
-
-        if not audio_chunks:
-            raise RuntimeError("Kokoro returned empty audio.")
-
-        full_audio = np.concatenate(audio_chunks)
-        buf = io.BytesIO()
-        sf.write(buf, full_audio, 24000, format="WAV", subtype="PCM_16")
-        return buf.getvalue()
-
     def _synthesize_piper_wav(self, text: str, model_rel_path: str, speed: float) -> bytes:
         voice = self._get_piper_voice(model_rel_path)
         length_scale = round(max(0.6, min(1.5, 1.0 / speed)), 2)
@@ -232,7 +296,14 @@ class SelfHostedTTSEngine:
                 voice.synthesize_wav(text, wav_file, length_scale=length_scale)
         return buf.getvalue()
 
-    def _resolve_target(self, text: str, voice: Optional[str], gender: str) -> Tuple[str, str, str]:
+    def warmup(self) -> None:
+        """Preload Indus Pocket TTS (Inaya) in background if enabled."""
+        try:
+            self._ensure_indus_loaded()
+        except Exception:
+            logger.exception("Warmup failed for Indus Pocket TTS")
+
+    def _resolve_target(self, text: str, voice: Optional[str], gender: str) -> Tuple[str, str]:
         normalized_gender = "male" if (gender or "").strip().lower() == "male" else "female"
         requested = (voice or "auto").strip().lower()
 
@@ -241,7 +312,7 @@ class SelfHostedTTSEngine:
         else:
             lang = LANG_ALIASES.get(requested, "hindi")
 
-        return lang, normalized_gender, requested
+        return lang, normalized_gender
 
     def synthesize_wav_sync(
         self,
@@ -253,30 +324,27 @@ class SelfHostedTTSEngine:
     ) -> bytes:
         cleaned = sanitize_text(text)
         speed = parse_speed_multiplier(rate=rate, emotion=emotion)
-        lang, normalized_gender, requested = self._resolve_target(cleaned, voice, gender)
+        lang, normalized_gender = self._resolve_target(cleaned, voice, gender)
 
-        # Allow explicit Kokoro voice IDs like 'hf_beta' or 'af_bella'
-        if requested.startswith(("hf_", "hm_", "af_", "am_", "bf_", "bm_")):
-            prefix = requested[0]
-            lang_code = "h" if prefix == "h" else ("b" if prefix == "b" else "a")
-            spoken_text = normalize_hinglish_for_hindi(cleaned) if lang_code == "h" else cleaned
-            return self._synthesize_kokoro_wav(spoken_text, lang_code, requested, speed)
-
-        if lang in KOKORO_VOICES:
-            lang_code, voice_map = KOKORO_VOICES[lang]
-            voice_id = voice_map[normalized_gender]
-            spoken_text = normalize_hinglish_for_hindi(cleaned) if lang == "hindi" else cleaned
+        # Primary Female Voice for Hindi, Hinglish & English: Indus Pocket TTS (Inaya)
+        if lang in ("hindi", "english") and normalized_gender == "female":
             try:
-                return self._synthesize_kokoro_wav(spoken_text, lang_code, voice_id, speed)
+                return self._synthesize_indus_wav(cleaned, lang)
             except Exception:
-                logger.exception("Kokoro failed for lang=%s; falling back to Piper", lang)
+                logger.exception("Indus Pocket TTS failed for lang=%s; falling back to Piper", lang)
                 fallback_key = f"{lang}_piper"
                 piper_map = PIPER_VOICES.get(fallback_key, PIPER_VOICES["hindi_piper"])
-                return self._synthesize_piper_wav(spoken_text, piper_map[normalized_gender], speed)
+                fallback_text = normalize_hinglish_for_hindi(cleaned) if lang == "hindi" else cleaned
+                return self._synthesize_piper_wav(fallback_text, piper_map["female"], speed)
+
+        # Male voices or regional Indian / Nepali languages -> Piper ONNX
+        if lang in ("hindi", "english", "english_uk"):
+            piper_map = PIPER_VOICES[f"{lang}_piper"]
+            spoken_text = normalize_hinglish_for_hindi(cleaned) if lang == "hindi" else cleaned
+            return self._synthesize_piper_wav(spoken_text, piper_map[normalized_gender], speed)
 
         piper_map = PIPER_VOICES.get(lang, PIPER_VOICES["hindi_piper"])
-        model_rel_path = piper_map[normalized_gender]
-        return self._synthesize_piper_wav(cleaned, model_rel_path, speed)
+        return self._synthesize_piper_wav(cleaned, piper_map[normalized_gender], speed)
 
     async def generate_audio_bytes_async(
         self,
