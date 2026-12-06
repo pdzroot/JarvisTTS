@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+"""
+Jarvis 100% Self-Hosted TTS API Server (FastAPI for Hugging Face Spaces / Docker)
+- Powered purely by Kokoro-82M + Piper ONNX (Zero Microsoft / External APIs)
+- Drop-in replacement behind your Cloudflare Worker (geniustts.hexpiyush.workers.dev)
+- Hardened: constant-time API_KEY auth, per-IP rate limit, private no-store headers
+"""
+
+import asyncio
+import hmac
+import logging
+import os
+import time
+from collections import defaultdict, deque
+from contextlib import asynccontextmanager
+from typing import Optional
+
+from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response, StreamingResponse
+from pydantic import BaseModel, Field
+
+from engine import KOKORO_VOICES, PIPER_VOICES, SelfHostedTTSEngine
+
+logger = logging.getLogger("self_hosted_app")
+logging.basicConfig(level=logging.INFO)
+
+API_KEY = os.getenv("API_KEY", "").strip()
+ENABLE_DOCS = os.getenv("ENABLE_DOCS", "false").lower() == "true"
+PRELOAD_MODELS = os.getenv("PRELOAD_MODELS", "true").lower() == "true"
+RATE_LIMIT_PER_MIN = int(os.getenv("RATE_LIMIT_PER_MIN", "40"))
+MAX_TRACKED_IPS = 2000
+
+raw_origins = os.getenv("ALLOWED_ORIGINS", "*").strip()
+ALLOWED_ORIGINS = [o.strip() for o in raw_origins.split(",") if o.strip()] or ["*"]
+
+engine = SelfHostedTTSEngine()
+_rate_buckets: dict[str, deque[float]] = defaultdict(deque)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    if PRELOAD_MODELS:
+        asyncio.create_task(asyncio.to_thread(engine.warmup))
+    yield
+
+
+app = FastAPI(
+    title="Jarvis 100% Self-Hosted TTS API",
+    version="3.0.0",
+    description="Zero-third-party neural TTS powered by Kokoro-82M + Piper ONNX",
+    docs_url="/docs" if ENABLE_DOCS else None,
+    redoc_url="/redoc" if ENABLE_DOCS else None,
+    openapi_url="/openapi.json" if ENABLE_DOCS else None,
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "x-api-key", "Authorization"],
+)
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+class TTSRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=2000)
+    voice: str = Field(default="auto", max_length=64)
+    lang: Optional[str] = Field(default=None, max_length=64)
+    emotion: str = Field(default="normal", max_length=32)
+    rate: Optional[str] = Field(default=None, max_length=16)
+    gender: str = Field(default="female", max_length=16)
+    format: str = Field(default="mp3", max_length=8)
+
+
+def _extract_bearer(authorization: Optional[str]) -> str:
+    if authorization and authorization.lower().startswith("bearer "):
+        return authorization[7:].strip()
+    return ""
+
+
+def verify_api_key(
+    x_api_key: Optional[str],
+    key: Optional[str],
+    authorization: Optional[str] = None,
+) -> None:
+    if not API_KEY:
+        return
+    provided = (x_api_key or _extract_bearer(authorization) or key or "").strip()
+    if not provided or not hmac.compare_digest(provided, API_KEY):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+
+def enforce_rate_limit(request: Request) -> None:
+    if RATE_LIMIT_PER_MIN <= 0:
+        return
+    client_ip = (
+        request.headers.get("cf-connecting-ip")
+        or (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+        or (request.client.host if request.client else "unknown")
+    )
+    now = time.monotonic()
+    window_start = now - 60.0
+
+    if len(_rate_buckets) > MAX_TRACKED_IPS:
+        stale = [ip for ip, q in _rate_buckets.items() if not q or q[-1] < window_start]
+        for ip in stale:
+            _rate_buckets.pop(ip, None)
+        if len(_rate_buckets) > MAX_TRACKED_IPS:
+            _rate_buckets.clear()
+
+    bucket = _rate_buckets[client_ip]
+    while bucket and bucket[0] < window_start:
+        bucket.popleft()
+    if len(bucket) >= RATE_LIMIT_PER_MIN:
+        raise HTTPException(status_code=429, detail="Too many requests. Please slow down.")
+    bucket.append(now)
+
+
+async def _synthesize(
+    text: str,
+    voice: str,
+    emotion: str,
+    rate: Optional[str],
+    gender: str,
+    output_format: str,
+) -> Response:
+    fmt = "wav" if (output_format or "mp3").strip().lower() == "wav" else "mp3"
+    media_type = "audio/wav" if fmt == "wav" else "audio/mpeg"
+
+    try:
+        audio_bytes = await engine.generate_audio_bytes_async(
+            text=text,
+            voice=voice,
+            emotion=emotion,
+            rate=rate,
+            gender=gender,
+            output_format=fmt,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception:
+        logger.exception("Self-hosted TTS synthesis failed")
+        raise HTTPException(status_code=500, detail="TTS synthesis temporarily unavailable")
+
+    return Response(
+        content=audio_bytes,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'inline; filename="jarvis_speech.{fmt}"',
+            "Cache-Control": "no-store, private",
+        },
+    )
+
+
+@app.get("/")
+async def root():
+    supported = sorted(set(list(KOKORO_VOICES.keys()) + [k for k in PIPER_VOICES.keys() if k != "hindi_piper"]))
+    return {
+        "status": "online",
+        "engine": "100% Self-Hosted (Kokoro-82M + Piper ONNX)",
+        "external_tts_api": "none",
+        "supported_languages": supported,
+        "supported_genders": ["female", "male"],
+        "supported_emotions": ["normal", "happy", "playful", "romantic", "sad"],
+    }
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok", "engine": "self-hosted"}
+
+
+@app.get("/audio")
+@app.get("/speak")
+async def audio_get(
+    request: Request,
+    text: str = Query(..., min_length=1, max_length=2000),
+    voice: str = Query(default="auto", max_length=64),
+    lang: Optional[str] = Query(default=None, max_length=64),
+    emotion: str = Query(default="normal", max_length=32),
+    rate: Optional[str] = Query(default=None, max_length=16),
+    gender: str = Query(default="female", max_length=16),
+    format: str = Query(default="mp3", max_length=8),
+    key: Optional[str] = Query(default=None),
+    x_api_key: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    verify_api_key(x_api_key, key, authorization)
+    enforce_rate_limit(request)
+    selected_voice = lang or voice
+    return await _synthesize(text, selected_voice, emotion, rate, gender, format)
+
+
+@app.post("/audio")
+@app.post("/speak")
+async def audio_post(
+    request: Request,
+    payload: TTSRequest,
+    key: Optional[str] = Query(default=None),
+    x_api_key: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    verify_api_key(x_api_key, key, authorization)
+    enforce_rate_limit(request)
+    selected_voice = payload.lang or payload.voice
+    return await _synthesize(
+        payload.text,
+        selected_voice,
+        payload.emotion,
+        payload.rate,
+        payload.gender,
+        payload.format,
+    )
+
+
+@app.post("/audio/stream")
+async def audio_stream_post(
+    request: Request,
+    payload: TTSRequest,
+    key: Optional[str] = Query(default=None),
+    x_api_key: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    """Stream generated MP3 in chunks for compatibility with /audio/stream clients."""
+    verify_api_key(x_api_key, key, authorization)
+    enforce_rate_limit(request)
+    selected_voice = payload.lang or payload.voice
+    res = await _synthesize(
+        payload.text,
+        selected_voice,
+        payload.emotion,
+        payload.rate,
+        payload.gender,
+        payload.format,
+    )
+    data = res.body
+
+    async def chunk_gen():
+        step = 16384
+        for i in range(0, len(data), step):
+            yield data[i : i + step]
+
+    return StreamingResponse(
+        chunk_gen(),
+        media_type=res.media_type,
+        headers={
+            "Content-Disposition": res.headers["Content-Disposition"],
+            "Cache-Control": "no-store, private",
+            "X-Accel-Buffering": "no",
+        },
+    )

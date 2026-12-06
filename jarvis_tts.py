@@ -78,7 +78,8 @@ SCRIPT_VOICE_PATTERNS = (
     (r"[\u0600-\u06FF]", "ur-IN-GulNeural"),
 )
 
-NEPALI_MARKERS = ("नेपाल", "हजुर", "गर्छु", "सक्छु", "छ", "लागेको", "धेरै", "मलाई", "नेपाली")
+NEPALI_MARKERS = ("नेपाल", "नेपाली", "हजुर", "गर्छु", "सक्छु", "लागेको", "धेरै", "मलाई", "कस्तो", "सञ्चै")
+NEPALI_CHA_RE = re.compile(r"(?:^|\s)छ(?:$|\s|[।?!,])")
 
 # Safe Hinglish-to-Devanagari words (avoid colliding with common English words like "the" or "main")
 WORD_FLOW_FIXES = {
@@ -240,7 +241,7 @@ class JarvisTTS:
         voice_table = MALE_VOICE_MAP if (gender or "").strip().lower() == "male" else VOICE_MAP
 
         if lowered == "auto" and text:
-            if any(marker in text for marker in NEPALI_MARKERS):
+            if any(marker in text for marker in NEPALI_MARKERS) or NEPALI_CHA_RE.search(text):
                 return voice_table["nepali"]
             for pattern, voice_id in SCRIPT_VOICE_PATTERNS:
                 if re.search(pattern, text):
