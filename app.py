@@ -35,11 +35,11 @@ ALLOWED_ORIGINS = [o.strip() for o in raw_origins.split(",") if o.strip()] or ["
 
 # Natural speed modulation without pitch shift so voice never sounds metallic/robotic
 EMOTION_RATE_MAP = {
-    "normal": "+10%",
-    "happy": "+14%",
-    "playful": "+13%",
-    "romantic": "+5%",
-    "sad": "+0%",
+    "normal": "+14%",
+    "happy": "+16%",
+    "playful": "+15%",
+    "romantic": "+7%",
+    "sad": "+2%",
 }
 
 tts_engine = JarvisTTS(voice="hindi", rate="+10%")

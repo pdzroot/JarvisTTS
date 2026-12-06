@@ -80,13 +80,13 @@ SCRIPT_VOICE_PATTERNS = (
 
 NEPALI_MARKERS = ("नेपाल", "हजुर", "गर्छु", "सक्छु", "छ", "लागेको", "धेरै", "मलाई", "नेपाली")
 
-# Hinglish ko natural Devanagari me convert karna taaki words me flow bane aur rukawat na aaye
+# Safe Hinglish-to-Devanagari words (avoid colliding with common English words like "the" or "main")
 WORD_FLOW_FIXES = {
     r"\bhello\b": "हेलो",
     r"\bbabu\b": "बाबू",
     r"\bjaanu\b": "जानू",
+    r"\bkahan\s+the\b": "कहाँ थे",
     r"\bkahan\b": "कहाँ",
-    r"\bthe\b": "थे",
     r"\baap\b": "आप",
     r"\bitni\b": "इतनी",
     r"\bder\b": "देर",
@@ -94,14 +94,16 @@ WORD_FLOW_FIXES = {
     r"\bmaine\b": "मैंने",
     r"\baapko\b": "आपको",
     r"\bbohot\b": "बहुत",
+    r"\bbahut\b": "बहुत",
     r"\bmiss\b": "मिस",
     r"\bkiya\b": "किया",
     r"\bchaliye\b": "चलिए",
     r"\bbataiye\b": "बताइए",
+    r"\bbatao\b": "बताओ",
     r"\bkhana\b": "खाना",
     r"\bkhaya\b": "खाया",
-    r"\bya\b": "या",
     r"\bnahi\b": "नहीं",
+    r"\bnahin\b": "नहीं",
     r"\bbharat\b": "भारत",
     r"\bnamaste\b": "नमस्ते",
     r"\bshukriya\b": "शुक्रिया",
@@ -113,25 +115,75 @@ WORD_FLOW_FIXES = {
     r"\bthik\b": "ठीक",
     r"\bachha\b": "अच्छा",
     r"\baccha\b": "अच्छा",
+    r"\bbadhiya\b": "बढ़िया",
     r"\bhaan\b": "हाँ",
     r"\bhaanji\b": "हाँ जी",
     r"\bbolo\b": "बोलो",
     r"\bsuno\b": "सुनो",
+    r"\bdekho\b": "देखो",
+    r"\bchalo\b": "चलो",
+    r"\bsocho\b": "सोचो",
     r"\bmera\b": "मेरा",
     r"\bmeri\b": "मेरी",
+    r"\btera\b": "तेरा",
+    r"\bteri\b": "तेरी",
     r"\bhum\b": "हम",
     r"\btum\b": "तुम",
+    r"\btumhe\b": "तुम्हें",
     r"\babhi\b": "अभी",
     r"\bjaldi\b": "जल्दी",
     r"\bkaam\b": "काम",
     r"\bkuch\b": "कुछ",
     r"\bsab\b": "सब",
-    r"\bmain\b": "मैं",
     r"\bhoon\b": "हूँ",
+    r"\bhun\b": "हूँ",
     r"\bhai\b": "है",
     r"\bhain\b": "हैं",
+    r"\braha\b": "रहा",
+    r"\brahi\b": "रही",
+    r"\brahe\b": "रहे",
+    r"\bkaro\b": "करो",
+    r"\bkarna\b": "करना",
+    r"\bkarunga\b": "करूँगा",
+    r"\bkarungi\b": "करूँगी",
+    r"\bsamjha\b": "समझा",
+    r"\bsamjho\b": "समझो",
+    r"\bthoda\b": "थोड़ा",
+    r"\bzyada\b": "ज़्यादा",
+    r"\bbilkul\b": "बिल्कुल",
+    r"\bzaroor\b": "ज़रूर",
+    r"\bmadad\b": "मदद",
+    r"\bmatlab\b": "मतलब",
+    r"\bdost\b": "दोस्त",
+    r"\bbhai\b": "भाई",
+    r"\byaar\b": "यार",
+    r"\bghar\b": "घर",
+    r"\bpaani\b": "पानी",
+    r"\bkhush\b": "खुश",
+    r"\bpata\b": "पता",
+    r"\bkyun\b": "क्यूँ",
+    r"\bkyunki\b": "क्यूँकि",
+    r"\blekin\b": "लेकिन",
+    r"\bphir\b": "फिर",
+    r"\bmagar\b": "मगर",
+    r"\byahan\b": "यहाँ",
+    r"\bwahan\b": "वहाँ",
+    r"\bkabhi\b": "कभी",
+    r"\bhamesha\b": "हमेशा",
+    r"\bsirf\b": "सिर्फ़",
+    r"\bbaat\b": "बात",
+    r"\bwaqt\b": "वक़्त",
+    r"\bsubah\b": "सुबह",
+    r"\bshaam\b": "शाम",
+    r"\bsahi\b": "सही",
+    r"\bgalat\b": "ग़लत",
+    r"\bkaun\b": "कौन",
+    r"\bkitna\b": "कितना",
     r"\bpyar\b": "प्यार",
     r"\bpyaar\b": "प्यार",
+    r"\bmausam\b": "मौसम",
+    r"\baaj\b": "आज",
+    r"\bkal\b": "कल",
 }
 
 ALLOWED_VOICE_ID_RE = re.compile(r"^[a-z]{2,3}-[A-Z]{2}-[A-Za-z0-9]+Neural$")
@@ -162,18 +214,19 @@ def sanitize_pitch(pitch: str, default: str = "+0Hz") -> str:
     return f"{val:+d}Hz"
 
 
-def clean_speech_flow(text: str) -> str:
+def clean_speech_flow(text: str, convert_hinglish: bool = True) -> str:
     """Extra pauses aur stuttering ko remove karke natural sentence flow banata hai."""
     result = CONTROL_CHARS_RE.sub("", text)
-    # Multiple exclamation marks ya question marks ko normalise karein taaki lambi pause na ho
     result = re.sub(r'[!]{2,}', '!', result)
     result = re.sub(r'[?]{2,}', '?', result)
-    result = re.sub(r'[\.]{2,}', ' ', result)
+    result = re.sub(r'[\.]{2,}', ', ', result)
+    result = re.sub(r'[*_`#~|]+', ' ', result)
 
-    for pattern, replacement in WORD_FLOW_FIXES.items():
-        result = re.sub(pattern, replacement, result, flags=re.IGNORECASE)
+    if convert_hinglish:
+        for pattern, replacement in WORD_FLOW_FIXES.items():
+            result = re.sub(pattern, replacement, result, flags=re.IGNORECASE)
 
-    return result
+    return re.sub(r'\s+', ' ', result).strip()
 
 class JarvisTTS:
     def __init__(self, voice="hindi", rate="+10%"):
@@ -214,7 +267,10 @@ class JarvisTTS:
         voice_name = self.resolve_voice(voice, sanitized_text, gender=gender)
         speech_rate = sanitize_rate(rate, default=self.rate)
         speech_pitch = sanitize_pitch(pitch, default="+0Hz")
-        processed_text = clean_speech_flow(sanitized_text) if voice_name.startswith(("hi-IN-", "en-IN-")) else sanitized_text
+        processed_text = clean_speech_flow(
+            sanitized_text,
+            convert_hinglish=voice_name.startswith("hi-IN-")
+        ) if voice_name.startswith(("hi-IN-", "en-IN-")) else sanitized_text
 
         # rate=+10% aur pitch=+0Hz dene se robotic pauses aur distortion khatam hota hai
         return edge_tts.Communicate(
