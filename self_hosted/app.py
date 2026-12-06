@@ -11,6 +11,15 @@ import os
 # Disable Gradio's internal Node.js SSR server BEFORE importing gradio so port 7860 doesn't conflict with uvicorn
 os.environ["GRADIO_SSR_MODE"] = "False"
 
+# Import spaces BEFORE torch/engine so ZeroGPU hardware (if selected) initializes cleanly
+try:
+    import spaces
+
+    gpu_decorator = spaces.GPU
+except ImportError:
+    def gpu_decorator(fn):
+        return fn
+
 import asyncio
 import hmac
 import logging
@@ -274,6 +283,7 @@ async def audio_stream_post(
 
 
 # ---------------- GRADIO TEST UI (Mounted at "/") ----------------
+@gpu_decorator
 async def ui_generate_tts(text: str, voice: str, emotion: str, gender: str, api_key_input: str):
     if API_KEY:
         provided = (api_key_input or "").strip()
