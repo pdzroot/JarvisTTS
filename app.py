@@ -10,7 +10,7 @@ import os
 from typing import Optional
 from fastapi import FastAPI, HTTPException, Header, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from jarvis_tts import JarvisTTS, VOICE_MAP
@@ -49,6 +49,7 @@ class TTSRequest(BaseModel):
     lang: Optional[str] = Field(default=None)
     emotion: str = Field(default="normal")
     rate: Optional[str] = Field(default=None)
+    gender: str = Field(default="female")
 
 
 def verify_api_key(x_api_key: Optional[str], key: Optional[str]) -> None:
@@ -65,7 +66,14 @@ def resolve_rate(emotion: str, custom_rate: Optional[str]) -> str:
     return EMOTION_RATE_MAP.get((emotion or "normal").lower(), "+10%")
 
 
-async def synthesize_response(text: str, voice: str, emotion: str, rate: Optional[str]) -> Response:
+async def synthesize_response(
+    text: str,
+    voice: str,
+    emotion: str,
+    rate: Optional[str],
+    gender: str = "female",
+    private_no_store: bool = False,
+) -> Response:
     if not text or not text.strip():
         raise HTTPException(status_code=400, detail="Text parameter cannot be empty")
     if len(text) > 2000:
@@ -78,6 +86,7 @@ async def synthesize_response(text: str, voice: str, emotion: str, rate: Optiona
             voice=voice,
             rate=speech_rate,
             pitch="+0Hz",
+            gender=gender,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -89,7 +98,50 @@ async def synthesize_response(text: str, voice: str, emotion: str, rate: Optiona
         media_type="audio/mpeg",
         headers={
             "Content-Disposition": 'inline; filename="jarvis_speech.mp3"',
-            "Cache-Control": "public, max-age=86400",
+            "Cache-Control": "no-store, private" if private_no_store else "public, max-age=86400",
+        },
+    )
+
+
+async def synthesize_streaming_response(
+    text: str,
+    voice: str,
+    emotion: str,
+    rate: Optional[str],
+    gender: str = "female",
+) -> StreamingResponse:
+    if not text or not text.strip():
+        raise HTTPException(status_code=400, detail="Text parameter cannot be empty")
+    if len(text) > 2000:
+        raise HTTPException(status_code=400, detail="Text too long (max 2000 characters)")
+
+    speech_rate = resolve_rate(emotion, rate)
+    chunk_iter = tts_engine.stream_audio_chunks_async(
+        text=text,
+        voice=voice,
+        rate=speech_rate,
+        pitch="+0Hz",
+        gender=gender,
+    )
+    try:
+        first_chunk = await chunk_iter.__anext__()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"TTS stream failed: {exc}") from exc
+
+    async def audio_generator():
+        yield first_chunk
+        async for chunk in chunk_iter:
+            yield chunk
+
+    return StreamingResponse(
+        audio_generator(),
+        media_type="audio/mpeg",
+        headers={
+            "Content-Disposition": 'inline; filename="jarvis_speech.mp3"',
+            "Cache-Control": "no-store, private",
+            "X-Accel-Buffering": "no",
         },
     )
 
@@ -102,9 +154,11 @@ async def root():
         "endpoints": {
             "health": "GET /health",
             "audio_get": "GET /audio?text=Namaste&voice=auto&emotion=normal",
-            "audio_post": "POST /audio (JSON: {text, voice, emotion, rate})",
+            "audio_post": "POST /audio (JSON: {text, voice, emotion, rate, gender})",
+            "audio_stream": "POST /audio/stream (Streaming MP3 chunks for low-latency live voice)",
         },
         "supported_voices": sorted(set(VOICE_MAP.keys())),
+        "supported_genders": ["female", "male"],
         "supported_emotions": list(EMOTION_RATE_MAP.keys()),
     }
 
@@ -123,12 +177,13 @@ async def audio_get(
     lang: Optional[str] = Query(default=None),
     emotion: str = Query(default="normal"),
     rate: Optional[str] = Query(default=None),
+    gender: str = Query(default="female"),
     key: Optional[str] = Query(default=None),
     x_api_key: Optional[str] = Header(default=None),
 ):
     verify_api_key(x_api_key, key)
     selected_voice = lang or voice
-    return await synthesize_response(text, selected_voice, emotion, rate)
+    return await synthesize_response(text, selected_voice, emotion, rate, gender=gender)
 
 
 @app.post("/audio")
@@ -140,4 +195,28 @@ async def audio_post(
 ):
     verify_api_key(x_api_key, key)
     selected_voice = payload.lang or payload.voice
-    return await synthesize_response(payload.text, selected_voice, payload.emotion, payload.rate)
+    return await synthesize_response(
+        payload.text,
+        selected_voice,
+        payload.emotion,
+        payload.rate,
+        gender=payload.gender,
+        private_no_store=True,
+    )
+
+
+@app.post("/audio/stream")
+async def audio_stream_post(
+    payload: TTSRequest,
+    key: Optional[str] = Query(default=None),
+    x_api_key: Optional[str] = Header(default=None),
+):
+    verify_api_key(x_api_key, key)
+    selected_voice = payload.lang or payload.voice
+    return await synthesize_streaming_response(
+        payload.text,
+        selected_voice,
+        payload.emotion,
+        payload.rate,
+        gender=payload.gender,
+    )

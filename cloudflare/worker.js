@@ -65,7 +65,7 @@ export default {
     }
 
     // API Key check for TTS endpoints (skip for root info & /health if desired, or protect /audio & /speak)
-    if ((url.pathname === "/audio" || url.pathname === "/speak") && !isAuthorized(request, url, env)) {
+    if ((url.pathname === "/audio" || url.pathname === "/audio/stream" || url.pathname === "/speak") && !isAuthorized(request, url, env)) {
       return jsonResponse({ error: "Unauthorized: Invalid or missing API key" }, 401);
     }
 

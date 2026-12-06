@@ -42,6 +42,32 @@ VOICE_MAP = {
     "ur": "ur-IN-GulNeural",
 }
 
+MALE_VOICE_MAP = {
+    "hindi": "hi-IN-MadhurNeural",
+    "hi": "hi-IN-MadhurNeural",
+    "nepali": "ne-NP-SagarNeural",
+    "ne": "ne-NP-SagarNeural",
+    "np": "ne-NP-SagarNeural",
+    "english": "en-IN-PrabhatNeural",
+    "en": "en-IN-PrabhatNeural",
+    "bengali": "bn-IN-BashkarNeural",
+    "bn": "bn-IN-BashkarNeural",
+    "tamil": "ta-IN-ValluvarNeural",
+    "ta": "ta-IN-ValluvarNeural",
+    "telugu": "te-IN-MohanNeural",
+    "te": "te-IN-MohanNeural",
+    "marathi": "mr-IN-ManoharNeural",
+    "mr": "mr-IN-ManoharNeural",
+    "gujarati": "gu-IN-NiranjanNeural",
+    "gu": "gu-IN-NiranjanNeural",
+    "kannada": "kn-IN-GaganNeural",
+    "kn": "kn-IN-GaganNeural",
+    "malayalam": "ml-IN-MidhunNeural",
+    "ml": "ml-IN-MidhunNeural",
+    "urdu": "ur-IN-SalmanNeural",
+    "ur": "ur-IN-SalmanNeural",
+}
+
 SCRIPT_VOICE_PATTERNS = (
     (r"[\u0980-\u09FF]", "bn-IN-TanishaaNeural"),
     (r"[\u0B80-\u0BFF]", "ta-IN-PallaviNeural"),
@@ -79,6 +105,33 @@ WORD_FLOW_FIXES = {
     r"\bbharat\b": "भारत",
     r"\bnamaste\b": "नमस्ते",
     r"\bshukriya\b": "शुक्रिया",
+    r"\bkya\b": "क्या",
+    r"\bkaise\b": "कैसे",
+    r"\bkaisa\b": "कैसा",
+    r"\bkaisi\b": "कैसी",
+    r"\btheek\b": "ठीक",
+    r"\bthik\b": "ठीक",
+    r"\bachha\b": "अच्छा",
+    r"\baccha\b": "अच्छा",
+    r"\bhaan\b": "हाँ",
+    r"\bhaanji\b": "हाँ जी",
+    r"\bbolo\b": "बोलो",
+    r"\bsuno\b": "सुनो",
+    r"\bmera\b": "मेरा",
+    r"\bmeri\b": "मेरी",
+    r"\bhum\b": "हम",
+    r"\btum\b": "तुम",
+    r"\babhi\b": "अभी",
+    r"\bjaldi\b": "जल्दी",
+    r"\bkaam\b": "काम",
+    r"\bkuch\b": "कुछ",
+    r"\bsab\b": "सब",
+    r"\bmain\b": "मैं",
+    r"\bhoon\b": "हूँ",
+    r"\bhai\b": "है",
+    r"\bhain\b": "हैं",
+    r"\bpyar\b": "प्यार",
+    r"\bpyaar\b": "प्यार",
 }
 
 def clean_speech_flow(text: str) -> str:
@@ -99,26 +152,28 @@ class JarvisTTS:
         self.voice = voice
         self.rate = rate  # +10% natural human casual speaking speed
 
-    def resolve_voice(self, voice: str = None, text: str = None) -> str:
+    def resolve_voice(self, voice: str = None, text: str = None, gender: str = "female") -> str:
         """Resolve a language key, alias, 'auto', or explicit Edge voice ID."""
         selected = (voice or self.voice or "hindi").strip()
         lowered = selected.lower()
+        voice_table = MALE_VOICE_MAP if (gender or "").strip().lower() == "male" else VOICE_MAP
 
         if lowered == "auto" and text:
             if any(marker in text for marker in NEPALI_MARKERS):
-                return VOICE_MAP["nepali"]
+                return voice_table["nepali"]
             for pattern, voice_id in SCRIPT_VOICE_PATTERNS:
                 if re.search(pattern, text):
-                    return voice_id
-            return VOICE_MAP["hindi"]
+                    lang_key = next((k for k, v in VOICE_MAP.items() if v == voice_id), "hindi")
+                    return voice_table.get(lang_key, voice_id)
+            return voice_table["hindi"]
 
-        if lowered in VOICE_MAP:
-            return VOICE_MAP[lowered]
+        if lowered in voice_table:
+            return voice_table[lowered]
         if "-" in selected:
             return selected
-        return VOICE_MAP["hindi"]
+        return voice_table["hindi"]
 
-    def _build_communicate(self, text: str, voice: str = None, rate: str = None, pitch: str = "+0Hz"):
+    def _build_communicate(self, text: str, voice: str = None, rate: str = None, pitch: str = "+0Hz", gender: str = "female"):
         try:
             import edge_tts
         except ImportError:
@@ -127,7 +182,7 @@ class JarvisTTS:
         if not text or not text.strip():
             raise ValueError("Text khali nahi hona chahiye.")
 
-        voice_name = self.resolve_voice(voice, text)
+        voice_name = self.resolve_voice(voice, text, gender=gender)
         speech_rate = rate or self.rate
         processed_text = clean_speech_flow(text) if voice_name.startswith(("hi-IN-", "en-IN-")) else text.strip()
 
@@ -139,15 +194,24 @@ class JarvisTTS:
             pitch=pitch,
         )
 
-    async def generate_audio_bytes_async(self, text: str, voice: str = None, rate: str = None, pitch: str = "+0Hz") -> bytes:
-        """Generate MP3 audio directly in memory for low-latency API streaming."""
-        communicate = self._build_communicate(text, voice=voice, rate=rate, pitch=pitch)
-        chunks = []
+    async def stream_audio_chunks_async(self, text: str, voice: str = None, rate: str = None, pitch: str = "+0Hz", gender: str = "female"):
+        """Yield raw MP3 chunks live as edge-tts produces them (~0.4-0.8s TTFB)."""
+        communicate = self._build_communicate(text, voice=voice, rate=rate, pitch=pitch, gender=gender)
+        emitted = False
         async for chunk in communicate.stream():
             if chunk["type"] == "audio":
-                chunks.append(chunk["data"])
-        if not chunks:
+                data = chunk["data"]
+                if data:
+                    emitted = True
+                    yield data
+        if not emitted:
             raise RuntimeError("TTS engine se koi audio receive nahi hui.")
+
+    async def generate_audio_bytes_async(self, text: str, voice: str = None, rate: str = None, pitch: str = "+0Hz", gender: str = "female") -> bytes:
+        """Generate MP3 audio directly in memory for low-latency API streaming."""
+        chunks = []
+        async for chunk in self.stream_audio_chunks_async(text, voice=voice, rate=rate, pitch=pitch, gender=gender):
+            chunks.append(chunk)
         return b"".join(chunks)
 
     async def generate_audio_async(self, text: str, output_path: str = None, voice: str = None, rate: str = None) -> str:
