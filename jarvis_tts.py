@@ -193,24 +193,118 @@ def sanitize_pitch(pitch: str, default: str = "+0Hz") -> str:
     return f"{val:+d}Hz"
 
 
+_ONES = (
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+    "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
+    "seventeen", "eighteen", "nineteen",
+)
+_TENS = ("", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety")
+
+
+def _int_to_english(n: int) -> str:
+    """Convert non-negative integer to natural English words."""
+    if n < 0:
+        return f"minus {_int_to_english(-n)}"
+    if n < 20:
+        return _ONES[n]
+    if n < 100:
+        rem = n % 10
+        return _TENS[n // 10] if rem == 0 else f"{_TENS[n // 10]} {_ONES[rem]}"
+    if n < 1000:
+        rem = n % 100
+        head = f"{_ONES[n // 100]} hundred"
+        return head if rem == 0 else f"{head} {_int_to_english(rem)}"
+    for scale, name in ((1_000_000_000, "billion"), (1_000_000, "million"), (1_000, "thousand")):
+        if n >= scale:
+            rem = n % scale
+            head = f"{_int_to_english(n // scale)} {name}"
+            return head if rem == 0 else f"{head} {_int_to_english(rem)}"
+    return str(n)
+
+
+def _digits_to_english(digits: str) -> str:
+    return " ".join(_ONES[int(ch)] for ch in digits if ch.isdigit())
+
+
+def _number_str_to_english(num_str: str) -> str:
+    clean = num_str.replace(",", "")
+    if "." in clean:
+        whole, frac = clean.split(".", 1)
+        whole_words = _int_to_english(int(whole)) if whole else "zero"
+        return f"{whole_words} point {_digits_to_english(frac)}" if frac else whole_words
+    if len(clean) > 1 and clean.startswith("0"):
+        return _digits_to_english(clean)
+    val = int(clean)
+    if val >= 100_000_000_000:
+        return _digits_to_english(clean)
+    return _int_to_english(val)
+
+
 def _normalize_indian_numbers_and_ids(text: str) -> str:
-    """Inaya-style Indian currency (₹2,800 -> 2800 रुपये) and OTP/ID digit-by-digit formatting."""
-    # ₹2,800 / Rs. 2,800 -> 2800 रुपये
+    """Speak all numbers, ₹/Rs amounts, times, percentages, and OTP/IDs in clear English."""
+    # 1. Time (e.g. 10:30 -> ten thirty, 03:05 -> three oh five)
+    def _time_repl(m):
+        hour, minute = int(m.group(1)), int(m.group(2))
+        if hour > 24 or minute > 59:
+            return m.group(0)
+        h_word = _int_to_english(hour)
+        if minute == 0:
+            return f"{h_word} o'clock"
+        if minute < 10:
+            return f"{h_word} oh {_ONES[minute]}"
+        return f"{h_word} {_int_to_english(minute)}"
+
+    result = re.sub(r"\b(\d{1,2}):(\d{2})\b", _time_repl, text)
+
+    # 2. Currency: ₹2,800 / Rs. 2,800 / 2800 रुपये -> two thousand eight hundred rupees; $100 -> one hundred dollars
     result = re.sub(
-        r"(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d+)?)",
-        lambda m: f"{m.group(1).replace(',', '')} रुपये",
-        text,
+        r"(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d+)?)(?:\s*(?:रुपये|रुपए|रुपया|रु\.?|rupees?))?",
+        lambda m: f"{_number_str_to_english(m.group(1))} rupees",
+        result,
         flags=re.IGNORECASE,
     )
-    # Remove commas inside plain numbers like 2,800 -> 2800
-    result = re.sub(r"\b(\d{1,3}(?:,\d{2,3})+)\b", lambda m: m.group(1).replace(",", ""), result)
+    result = re.sub(
+        r"(?<![A-Za-z0-9.])([\d,]+(?:\.\d+)?)\s*(?:रुपये|रुपए|रुपया|rupees?)(?![\u0900-\u097FA-Za-z0-9_])",
+        lambda m: f"{_number_str_to_english(m.group(1))} rupees",
+        result,
+        flags=re.IGNORECASE,
+    )
+    result = re.sub(
+        r"\$\s*([\d,]+(?:\.\d+)?)",
+        lambda m: f"{_number_str_to_english(m.group(1))} dollars",
+        result,
+    )
 
-    # Read OTP / PIN / ID / Order numbers digit by digit (e.g. OTP 4821 -> OTP 4 8 2 1)
+    # 3. Percentages: 50% -> fifty percent
+    result = re.sub(
+        r"(?<![A-Za-z0-9.])([\d,]+(?:\.\d+)?)\s*%",
+        lambda m: f"{_number_str_to_english(m.group(1))} percent",
+        result,
+    )
+
+    # 4. OTP / PIN / ID / Order / Phone numbers -> English digit by digit (e.g. OTP 4821 -> OTP four eight two one)
     id_re = re.compile(
-        r"\b(otp|pin|id|code|no\.?|number|खाता|ओटीपी|पिन|नंबर)\s*[:#-]?\s*(\d{3,})\b",
+        r"(?<![\u0900-\u097FA-Za-z0-9_])(otp|pin|id|code|no\.?|number|order|account|phone|mobile|खाता|ओटीपी|पिन|कोड|नंबर|ऑर्डर|फ़ोन|फोन|मोबाइल)\s*[:#-]?\s*(\d[\d-]{1,})",
         re.IGNORECASE,
     )
-    result = id_re.sub(lambda m: f"{m.group(1)} {' '.join(m.group(2))}", result)
+    result = id_re.sub(
+        lambda m: f"{m.group(1)} {_digits_to_english(m.group(2))}",
+        result,
+    )
+
+    # 5. Any remaining standalone numbers (5+ digits digit-by-digit, otherwise cardinal English words)
+    def _num_repl(m):
+        raw = m.group(0)
+        plain = raw.replace(",", "")
+        if "." not in plain and (len(plain) >= 5 or (len(plain) > 1 and plain.startswith("0"))):
+            return _digits_to_english(plain)
+        return _number_str_to_english(raw)
+
+    result = re.sub(
+        r"(?<![A-Za-z0-9:./-])\d{1,3}(?:,\d{2,3})+(?:\.\d+)?(?![A-Za-z0-9:/-])|(?<![A-Za-z0-9:./-])\d+(?:\.\d+)?(?![A-Za-z0-9:/-])",
+        _num_repl,
+        result,
+    )
     return result
 
 
