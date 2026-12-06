@@ -429,12 +429,48 @@ def detect_language(text: str) -> str:
     return "english"
 
 
+# Remove nukta only on Perso-Arabic loan consonants (keeps ड़/ढ़ intact for words like लड़की/पढ़ना)
+NUKTA_REPLACEMENTS = (
+    ("क़", "क"),
+    ("ख़", "ख"),
+    ("ग़", "ग"),
+    ("ज़", "ज"),
+    ("फ़", "फ"),
+)
+
+DEVANAGARI_LOANWORDS = {
+    "हेलो": "hello",
+    "हैलो": "hello",
+    "सर्वर": "server",
+    "सिस्टम": "system",
+    "ऑनलाइन": "online",
+    "पेमेंट": "payment",
+    "सक्सेसफुल": "successful",
+    "जार्विस": "Jarvis",
+    "जीनियस": "Genius",
+    "व्हाट्सएप": "WhatsApp",
+    "मैसेज": "message",
+    "अलार्म": "alarm",
+    "टाइमर": "timer",
+    "बैटरी": "battery",
+    "इंटरनेट": "internet",
+    "वाईफाई": "WiFi",
+    "मोबाइल": "mobile",
+    "फोन": "phone",
+    "फ़ोन": "phone",
+}
+
 def normalize_hinglish_for_hindi(text: str) -> str:
-    """Convert common Romanised Hinglish words into Devanagari while leaving English words untouched."""
-    return HINGLISH_WORD_RE.sub(
+    """Convert Romanised Hinglish to Devanagari and adapt Devanagari loanwords/nukta for clearer synthesis."""
+    result = HINGLISH_WORD_RE.sub(
         lambda m: HINGLISH_TO_DEVANAGARI[m.group(0).lower()],
         text,
     )
+    for dev_word, eng_word in DEVANAGARI_LOANWORDS.items():
+        result = result.replace(dev_word, eng_word)
+    for src, dst in NUKTA_REPLACEMENTS:
+        result = result.replace(src, dst)
+    return result
 
 
 def parse_speed_multiplier(rate: str = None, emotion: str = "normal") -> float:

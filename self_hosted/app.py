@@ -320,7 +320,7 @@ with gr.Blocks(title="Genius 100% Self-Hosted TTS") as demo:
     with gr.Row():
         voice_dd = gr.Dropdown(
             label="Language / Voice",
-            choices=["auto", "hindi", "nepali", "english", "bengali", "tamil", "telugu", "marathi", "gujarati", "kannada", "malayalam", "urdu"],
+            choices=["auto", "hindi", "hindi_piper", "nepali", "english", "bengali", "tamil", "telugu", "marathi", "gujarati", "kannada", "malayalam", "urdu"],
             value="auto",
         )
         emotion_dd = gr.Dropdown(

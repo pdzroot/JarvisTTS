@@ -50,6 +50,8 @@ LANG_ALIASES = {
     "hindi": "hindi",
     "hinglish": "hindi",
     "inaya": "hindi",
+    "hindi_piper": "hindi_piper",
+    "priyamvada": "hindi_piper",
     "ne": "nepali",
     "np": "nepali",
     "nepali": "nepali",
@@ -196,7 +198,8 @@ class SelfHostedTTSEngine:
             from normalizer.base_normalizer import create_normalizer
 
             torch.set_num_threads(int(os.getenv("OMP_NUM_THREADS", "2")))
-            use_int8 = os.getenv("INDUS_INT8", "true").lower() == "true"
+            # Full precision (FP32) gives clearer Hindi vowels than INT8 while using ~1.2 GiB RAM
+            use_int8 = os.getenv("INDUS_INT8", "false").lower() == "true"
 
             model = TTSModel.load_model(config=str(cfg_resolved), quantize=use_int8)
             model.has_voice_cloning = False
