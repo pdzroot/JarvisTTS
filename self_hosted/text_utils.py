@@ -162,6 +162,7 @@ HINGLISH_TO_DEVANAGARI = {
     "hain": "हैं",
     "hamesha": "हमेशा",
     "haye": "हाय",
+    "hello": "हेलो",
     "ho": "हो",
     "hoga": "होगा",
     "hogi": "होगी",
@@ -460,16 +461,17 @@ DEVANAGARI_LOANWORDS = {
     "फ़ोन": "phone",
 }
 
-def normalize_hinglish_for_hindi(text: str) -> str:
-    """Convert Romanised Hinglish to Devanagari and adapt Devanagari loanwords/nukta for clearer synthesis."""
+def normalize_hinglish_for_hindi(text: str, for_inaya: bool = False) -> str:
+    """Convert Romanised Hinglish words into Devanagari for accurate Hindi pronunciation."""
     result = HINGLISH_WORD_RE.sub(
         lambda m: HINGLISH_TO_DEVANAGARI[m.group(0).lower()],
         text,
     )
-    for dev_word, eng_word in DEVANAGARI_LOANWORDS.items():
-        result = result.replace(dev_word, eng_word)
-    for src, dst in NUKTA_REPLACEMENTS:
-        result = result.replace(src, dst)
+    if for_inaya:
+        for dev_word, eng_word in DEVANAGARI_LOANWORDS.items():
+            result = result.replace(dev_word, eng_word)
+        for src, dst in NUKTA_REPLACEMENTS:
+            result = result.replace(src, dst)
     return result
 
 

@@ -49,7 +49,7 @@ LANG_ALIASES = {
     "hi": "hindi",
     "hindi": "hindi",
     "hinglish": "hindi",
-    "inaya": "hindi",
+    "inaya": "inaya",
     "hindi_piper": "hindi_piper",
     "priyamvada": "hindi_piper",
     "ne": "nepali",
@@ -235,7 +235,7 @@ class SelfHostedTTSEngine:
             return self._en_normalizer.normalize(spelled)
 
         # Convert common romanised Hinglish words to Devanagari while preserving English words
-        hinglish_ready = normalize_hinglish_for_hindi(text)
+        hinglish_ready = normalize_hinglish_for_hindi(text, for_inaya=True)
         spelled = self._spell_identifiers(hinglish_ready, "hindi")
         return self._hi_normalizer.normalize(spelled)
 
@@ -328,26 +328,34 @@ class SelfHostedTTSEngine:
         cleaned = sanitize_text(text)
         speed = parse_speed_multiplier(rate=rate, emotion=emotion)
         lang, normalized_gender = self._resolve_target(cleaned, voice, gender)
+        default_engine = os.getenv("DEFAULT_HINDI_ENGINE", "piper").strip().lower()
 
-        # Primary Female Voice for Hindi, Hinglish & English: Indus Pocket TTS (Inaya)
-        if lang in ("hindi", "english") and normalized_gender == "female":
+        # Explicit 'inaya' preset OR optional env override
+        if lang == "inaya" or (
+            default_engine == "inaya"
+            and lang in ("hindi", "english")
+            and normalized_gender == "female"
+        ):
+            target_lang = detect_language(cleaned) if lang == "inaya" else lang
+            if target_lang not in ("hindi", "english"):
+                target_lang = "hindi"
             try:
-                return self._synthesize_indus_wav(cleaned, lang)
+                return self._synthesize_indus_wav(cleaned, target_lang)
             except Exception:
-                logger.exception("Indus Pocket TTS failed for lang=%s; falling back to Piper", lang)
-                fallback_key = f"{lang}_piper"
-                piper_map = PIPER_VOICES.get(fallback_key, PIPER_VOICES["hindi_piper"])
-                fallback_text = normalize_hinglish_for_hindi(cleaned) if lang == "hindi" else cleaned
+                logger.exception("Indus Pocket TTS failed for lang=%s; falling back to Piper", target_lang)
+                piper_map = PIPER_VOICES.get(f"{target_lang}_piper", PIPER_VOICES["hindi_piper"])
+                fallback_text = normalize_hinglish_for_hindi(cleaned) if target_lang == "hindi" else cleaned
                 return self._synthesize_piper_wav(fallback_text, piper_map["female"], speed)
 
-        # Male voices or regional Indian / Nepali languages -> Piper ONNX
+        # Primary accurate engine for Hindi, English & regional languages: Piper ONNX
         if lang in ("hindi", "english", "english_uk"):
             piper_map = PIPER_VOICES[f"{lang}_piper"]
             spoken_text = normalize_hinglish_for_hindi(cleaned) if lang == "hindi" else cleaned
             return self._synthesize_piper_wav(spoken_text, piper_map[normalized_gender], speed)
 
         piper_map = PIPER_VOICES.get(lang, PIPER_VOICES["hindi_piper"])
-        return self._synthesize_piper_wav(cleaned, piper_map[normalized_gender], speed)
+        spoken_text = normalize_hinglish_for_hindi(cleaned) if lang == "hindi_piper" else cleaned
+        return self._synthesize_piper_wav(spoken_text, piper_map[normalized_gender], speed)
 
     async def generate_audio_bytes_async(
         self,

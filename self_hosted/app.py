@@ -307,8 +307,8 @@ def ui_generate_tts(text: str, voice: str, emotion: str, gender: str, api_key_in
 
 with gr.Blocks(title="Genius 100% Self-Hosted TTS") as demo:
     gr.Markdown(
-        "# 🎙️ Genius 100% Self-Hosted TTS (Inaya Hinglish + Piper)\n"
-        "Powered by **Indus-Labs/indus-pocket-tts** (Hindi, Hinglish & Indian English) + **Piper ONNX** (Nepali & Regional Indian Languages). "
+        "# 🎙️ Genius 100% Self-Hosted TTS\n"
+        "Powered by **Piper ONNX** (Accurate Hindi, English, Nepali & 8 Indian Languages) + optional **Indus Inaya**. "
         "Zero external TTS APIs."
     )
     with gr.Row():
@@ -320,7 +320,7 @@ with gr.Blocks(title="Genius 100% Self-Hosted TTS") as demo:
     with gr.Row():
         voice_dd = gr.Dropdown(
             label="Language / Voice",
-            choices=["auto", "hindi", "hindi_piper", "nepali", "english", "bengali", "tamil", "telugu", "marathi", "gujarati", "kannada", "malayalam", "urdu"],
+            choices=["auto", "hindi", "english", "nepali", "bengali", "tamil", "telugu", "marathi", "gujarati", "kannada", "malayalam", "urdu", "inaya"],
             value="auto",
         )
         emotion_dd = gr.Dropdown(

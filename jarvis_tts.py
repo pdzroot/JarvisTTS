@@ -78,114 +78,92 @@ SCRIPT_VOICE_PATTERNS = (
     (r"[\u0600-\u06FF]", "ur-IN-GulNeural"),
 )
 
-NEPALI_MARKERS = ("नेपाल", "नेपाली", "हजुर", "गर्छु", "सक्छु", "लागेको", "धेरै", "मलाई", "कस्तो", "सञ्चै")
+NEPALI_MARKERS = ("नेपाल", "नेपाली", "हजुर", "गर्छु", "सक्छु", "लागेको", "धेरै", "मलाई", "कस्तो", "सञ्चै", "तपाईं", "तपाईँ", "छैन", "गर्नुहोस्")
 NEPALI_CHA_RE = re.compile(r"(?:^|\s)छ(?:$|\s|[।?!,])")
+DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
+EMOJI_RE = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]+")
 
-# Safe Hinglish-to-Devanagari words (avoid colliding with common English words like "the" or "main")
-WORD_FLOW_FIXES = {
-    r"\bhello\b": "हेलो",
-    r"\bbabu\b": "बाबू",
-    r"\bjaanu\b": "जानू",
-    r"\bkahan\s+the\b": "कहाँ थे",
-    r"\bkahan\b": "कहाँ",
-    r"\baap\b": "आप",
-    r"\bitni\b": "इतनी",
-    r"\bder\b": "देर",
-    r"\bse\b": "से",
-    r"\bmaine\b": "मैंने",
-    r"\baapko\b": "आपको",
-    r"\bbohot\b": "बहुत",
-    r"\bbahut\b": "बहुत",
-    r"\bmiss\b": "मिस",
-    r"\bkiya\b": "किया",
-    r"\bchaliye\b": "चलिए",
-    r"\bbataiye\b": "बताइए",
-    r"\bbatao\b": "बताओ",
-    r"\bkhana\b": "खाना",
-    r"\bkhaya\b": "खाया",
-    r"\bnahi\b": "नहीं",
-    r"\bnahin\b": "नहीं",
-    r"\bbharat\b": "भारत",
-    r"\bnamaste\b": "नमस्ते",
-    r"\bshukriya\b": "शुक्रिया",
-    r"\bkya\b": "क्या",
-    r"\bkaise\b": "कैसे",
-    r"\bkaisa\b": "कैसा",
-    r"\bkaisi\b": "कैसी",
-    r"\btheek\b": "ठीक",
-    r"\bthik\b": "ठीक",
-    r"\bachha\b": "अच्छा",
-    r"\baccha\b": "अच्छा",
-    r"\bbadhiya\b": "बढ़िया",
-    r"\bhaan\b": "हाँ",
-    r"\bhaanji\b": "हाँ जी",
-    r"\bbolo\b": "बोलो",
-    r"\bsuno\b": "सुनो",
-    r"\bdekho\b": "देखो",
-    r"\bchalo\b": "चलो",
-    r"\bsocho\b": "सोचो",
-    r"\bmera\b": "मेरा",
-    r"\bmeri\b": "मेरी",
-    r"\btera\b": "तेरा",
-    r"\bteri\b": "तेरी",
-    r"\bhum\b": "हम",
-    r"\btum\b": "तुम",
-    r"\btumhe\b": "तुम्हें",
-    r"\babhi\b": "अभी",
-    r"\bjaldi\b": "जल्दी",
-    r"\bkaam\b": "काम",
-    r"\bkuch\b": "कुछ",
-    r"\bsab\b": "सब",
-    r"\bhoon\b": "हूँ",
-    r"\bhun\b": "हूँ",
-    r"\bhai\b": "है",
-    r"\bhain\b": "हैं",
-    r"\braha\b": "रहा",
-    r"\brahi\b": "रही",
-    r"\brahe\b": "रहे",
-    r"\bkaro\b": "करो",
-    r"\bkarna\b": "करना",
-    r"\bkarunga\b": "करूँगा",
-    r"\bkarungi\b": "करूँगी",
-    r"\bsamjha\b": "समझा",
-    r"\bsamjho\b": "समझो",
-    r"\bthoda\b": "थोड़ा",
-    r"\bzyada\b": "ज़्यादा",
-    r"\bbilkul\b": "बिल्कुल",
-    r"\bzaroor\b": "ज़रूर",
-    r"\bmadad\b": "मदद",
-    r"\bmatlab\b": "मतलब",
-    r"\bdost\b": "दोस्त",
-    r"\bbhai\b": "भाई",
-    r"\byaar\b": "यार",
-    r"\bghar\b": "घर",
-    r"\bpaani\b": "पानी",
-    r"\bkhush\b": "खुश",
-    r"\bpata\b": "पता",
-    r"\bkyun\b": "क्यूँ",
-    r"\bkyunki\b": "क्यूँकि",
-    r"\blekin\b": "लेकिन",
-    r"\bphir\b": "फिर",
-    r"\bmagar\b": "मगर",
-    r"\byahan\b": "यहाँ",
-    r"\bwahan\b": "वहाँ",
-    r"\bkabhi\b": "कभी",
-    r"\bhamesha\b": "हमेशा",
-    r"\bsirf\b": "सिर्फ़",
-    r"\bbaat\b": "बात",
-    r"\bwaqt\b": "वक़्त",
-    r"\bsubah\b": "सुबह",
-    r"\bshaam\b": "शाम",
-    r"\bsahi\b": "सही",
-    r"\bgalat\b": "ग़लत",
-    r"\bkaun\b": "कौन",
-    r"\bkitna\b": "कितना",
-    r"\bpyar\b": "प्यार",
-    r"\bpyaar\b": "प्यार",
-    r"\bmausam\b": "मौसम",
-    r"\baaj\b": "आज",
-    r"\bkal\b": "कल",
+# Unambiguous everyday Romanised Hindi (Hinglish) -> Devanagari mapping
+# Avoids colliding with common English words like "do", "me", "to", "no", "so", "or", "hi", "the", "main"
+HINGLISH_TO_DEVANAGARI = {
+    "aaj": "आज", "aana": "आना", "aap": "आप", "aapka": "आपका", "aapke": "आपके",
+    "aapki": "आपकी", "aapko": "आपको", "aapse": "आपसे", "aaram": "आराम", "aaya": "आया",
+    "aayi": "आयी", "aaye": "आये", "abhi": "अभी", "accha": "अच्छा", "acche": "अच्छे",
+    "acchi": "अच्छी", "achha": "अच्छा", "achhe": "अच्छे", "achhi": "अच्छी", "agar": "अगर",
+    "akela": "अकेला", "alvida": "अलविदा", "andar": "अंदर", "apna": "अपना", "apne": "अपने",
+    "apni": "अपनी", "arey": "अरे", "aur": "और", "awaz": "आवाज़", "awaaz": "आवाज़",
+    "baad": "बाद", "baare": "बारे", "baat": "बात", "baatein": "बातें", "babu": "बाबू",
+    "badhai": "बधाई", "badhiya": "बढ़िया", "bahar": "बाहर", "bahut": "बहुत", "baje": "बजे",
+    "bana": "बना", "banaya": "बनाया", "bata": "बता", "bataiye": "बताइए", "batao": "बताओ",
+    "batayo": "बताओ", "behen": "बहन", "bhai": "भाई", "bharat": "भारत", "bhasha": "भाषा",
+    "bhashayein": "भाषाएँ", "bhejo": "भेजो", "bhi": "भी", "bhool": "भूल", "bhookh": "भूख",
+    "bilkul": "बिल्कुल", "bina": "बिना", "bohot": "बहुत", "bol": "बोल", "bola": "बोला",
+    "bole": "बोले", "boli": "बोली", "bolna": "बोलना", "bolo": "बोलो", "bolta": "बोलता",
+    "bolti": "बोलती", "bura": "बुरा", "buri": "बुरी", "chahie": "चाहिए", "chahiye": "चाहिए",
+    "chahta": "चाहता", "chahti": "चाहती", "chai": "चाय", "chal": "चल", "chala": "चला",
+    "chale": "चले", "chaliye": "चलिए", "chalo": "चलो", "chalte": "चलते", "chalti": "चलती",
+    "chinta": "चिंता", "chhodo": "छोड़ो", "chhoti": "छोटी", "dackho": "देखो", "dard": "दर्द",
+    "dekh": "देख", "dekha": "देखा", "dekhiye": "देखिए", "dekho": "देखो", "dena": "देना",
+    "der": "देर", "dhanyawad": "धन्यवाद", "dhanyavaad": "धन्यवाद", "dhyan": "ध्यान",
+    "dikhao": "दिखाओ", "dil": "दिल", "din": "दिन", "diya": "दिया", "diye": "दिए",
+    "diyi": "दी", "door": "दूर", "dost": "दोस्त", "dukh": "दुख", "duniya": "दुनिया",
+    "ekdam": "एकदम", "galat": "ग़लत", "gaya": "गया", "gaye": "गए", "gayi": "गयी",
+    "ghar": "घर", "gussa": "गुस्सा", "haan": "हाँ", "haanji": "हाँ जी", "haal": "हाल",
+    "hai": "है", "hain": "हैं", "hamesha": "हमेशा", "haye": "हाय", "hello": "हेलो",
+    "ho": "हो", "hoga": "होगा", "hogi": "होगी", "hona": "होना", "hoon": "हूँ",
+    "hun": "हूँ", "hota": "होता", "hote": "होते", "hoti": "होती", "hua": "हुआ",
+    "hui": "हुई", "hum": "हम", "humara": "हमारा", "humari": "हमारी", "huye": "हुए",
+    "intezar": "इंतज़ार", "ishq": "इश्क़", "iska": "इसका", "iske": "इसके", "iski": "इसकी",
+    "isliye": "इसलिए", "itna": "इतना", "itni": "इतनी", "ja": "जा", "jaana": "जाना",
+    "jaan": "जान", "jaanu": "जानू", "jaao": "जाओ", "jab": "जब", "jahan": "जहाँ",
+    "jaldi": "जल्दी", "jao": "जाओ", "jaroori": "ज़रूरी", "jhooth": "झूठ", "ji": "जी",
+    "jiska": "जिसका", "jitna": "जितना", "jitni": "जितनी", "jyada": "ज़्यादा", "kaam": "काम",
+    "kab": "कब", "kabhi": "कभी", "kahan": "कहाँ", "kaho": "कहो", "kaisa": "कैसा",
+    "kaise": "कैसे", "kaisi": "कैसी", "kal": "कल", "kam": "कम", "kar": "कर",
+    "kara": "करा", "kardo": "कर दो", "karega": "करेगा", "karegi": "करेगी", "karenge": "करेंगे",
+    "kariye": "करिए", "karna": "करना", "karo": "करो", "karta": "करता", "karte": "करते",
+    "karti": "करती", "karunga": "करूँगा", "karungi": "करूँगी", "kaun": "कौन", "khana": "खाना",
+    "khaya": "खाया", "khayal": "ख्याल", "khao": "खाओ", "khud": "ख़ुद", "khush": "ख़ुश",
+    "khushi": "ख़ुशी", "kijiye": "कीजिए", "kisi": "किसी", "kiska": "किसका", "kisko": "किसको",
+    "kitna": "कितना", "kitne": "कितने", "kitni": "कितनी", "kiya": "किया", "kiye": "किए",
+    "koi": "कोई", "kohi": "कोई", "kripaya": "कृपया", "kuch": "कुछ", "kuchh": "कुछ",
+    "kya": "क्या", "kyon": "क्यों", "kyun": "क्यूँ", "kyunki": "क्यूँकि", "ladki": "लड़की",
+    "laga": "लगा", "lage": "लगे", "lagega": "लगेगा", "lagi": "लगी", "lagta": "लगता",
+    "lagti": "लगती", "lekin": "लेकिन", "lena": "लेना", "liya": "लिया", "liye": "लिए",
+    "liyi": "ली", "lijiye": "लीजिए", "likho": "लिखो", "maaf": "माफ़", "madad": "मदद",
+    "magar": "मगर", "maine": "मैंने", "maloom": "मालूम", "mann": "मन", "mat": "मत",
+    "matlab": "मतलब", "mausam": "मौसम", "mazza": "मज़ा", "mein": "में", "mera": "मेरा",
+    "mere": "मेरे", "meri": "मेरी", "milna": "मिलना", "milte": "मिलते", "mujhe": "मुझे",
+    "mujhse": "मुझसे", "na": "ना", "naam": "नाम", "nahi": "नहीं", "nahin": "नहीं",
+    "namaskar": "नमस्कार", "namaste": "नमस्ते", "naraz": "नाराज़", "neeche": "नीचे",
+    "neend": "नींद", "paani": "पानी", "paas": "पास", "padega": "पड़ेगा", "padhe": "पढ़े",
+    "padho": "पढ़ो", "pagal": "पागल", "paisa": "पैसा", "paise": "पैसे", "pareshan": "परेशान",
+    "parso": "परसों", "pasand": "पसंद", "pata": "पता", "peete": "पीते", "pehle": "पहले",
+    "phir": "फिर", "poora": "पूरा", "poori": "पूरी", "pranam": "प्रणाम", "pucho": "पूछो",
+    "pyaar": "प्यार", "pyar": "प्यार", "pyara": "प्यारा", "pyari": "प्यारी", "raat": "रात",
+    "raha": "रहा", "rahe": "रहे", "rahi": "रही", "rehna": "रहना", "rehta": "रहता",
+    "rehti": "रहती", "rakh": "रख", "rakha": "रखा", "rakho": "रखो", "rakhna": "रखना",
+    "rakhunga": "रखूंगा", "rakhungi": "रखूंगी", "rona": "रोना", "ruko": "रुको", "saath": "साथ",
+    "sab": "सब", "sabhi": "सभी", "sach": "सच", "sachhi": "सच्ची", "sahi": "सही",
+    "sakta": "सकता", "sakte": "सकते", "sakti": "सकती", "samay": "समय", "samjha": "समझा",
+    "samjho": "समझो", "sapna": "सपना", "sath": "साथ", "se": "से", "shaam": "शाम",
+    "shayad": "शायद", "shukriya": "शुक्रिया", "sirf": "सिर्फ़", "socho": "सोचो",
+    "sona": "सोना", "subah": "सुबह", "suhana": "सुहाना", "sun": "सुन", "suna": "सुना",
+    "suno": "सुनो", "sunna": "सुनना", "sunta": "सुनता", "sunti": "सुनती", "tak": "तक",
+    "takleef": "तकलीफ़", "tarah": "तरह", "taraf": "तरफ़", "tera": "तेरा", "tere": "तेरे",
+    "teri": "तेरी", "thak": "थक", "theek": "ठीक", "thik": "ठीक", "thoda": "थोड़ा",
+    "thodi": "थोड़ी", "toh": "तो", "tum": "तुम", "tumhara": "तुम्हारा", "tumhari": "तुम्हारी",
+    "tumhe": "तुम्हें", "udaas": "उदास", "udas": "उदास", "unka": "उनका", "unke": "उनके",
+    "unki": "उनकी", "upar": "ऊपर", "uska": "उसका", "uske": "उसके", "uski": "उसकी",
+    "wahan": "वहाँ", "wapas": "वापस", "waqt": "वक़्त", "warna": "वरना", "woh": "वो",
+    "yaad": "याद", "yahan": "यहाँ", "yeh": "यह", "zaroor": "ज़रूर", "zaroori": "ज़रूरी",
+    "zindagi": "ज़िंदगी", "zyada": "ज़्यादा",
 }
+
+HINGLISH_WORD_RE = re.compile(
+    r"\b(" + "|".join(re.escape(k) for k in sorted(HINGLISH_TO_DEVANAGARI.keys(), key=len, reverse=True)) + r")\b",
+    re.IGNORECASE,
+)
 
 ALLOWED_VOICE_ID_RE = re.compile(r"^[a-z]{2,3}-[A-Z]{2}-[A-Za-z0-9]+Neural$")
 VALID_RATE_RE = re.compile(r"^([+-]?\d{1,2})%$")
@@ -216,16 +194,21 @@ def sanitize_pitch(pitch: str, default: str = "+0Hz") -> str:
 
 
 def clean_speech_flow(text: str, convert_hinglish: bool = True) -> str:
-    """Extra pauses aur stuttering ko remove karke natural sentence flow banata hai."""
+    """Extra pauses, emojis, markdown aur stuttering ko remove karke natural sentence flow banata hai."""
     result = CONTROL_CHARS_RE.sub("", text)
+    result = EMOJI_RE.sub(" ", result)
     result = re.sub(r'[!]{2,}', '!', result)
     result = re.sub(r'[?]{2,}', '?', result)
     result = re.sub(r'[\.]{2,}', ', ', result)
     result = re.sub(r'[*_`#~|]+', ' ', result)
+    result = re.sub(r'[\r\n]+', '. ', result)
 
     if convert_hinglish:
-        for pattern, replacement in WORD_FLOW_FIXES.items():
-            result = re.sub(pattern, replacement, result, flags=re.IGNORECASE)
+        result = re.sub(r"\bkahan\s+the\b", "कहाँ थे", result, flags=re.IGNORECASE)
+        result = HINGLISH_WORD_RE.sub(
+            lambda m: HINGLISH_TO_DEVANAGARI[m.group(0).lower()],
+            result,
+        )
 
     return re.sub(r'\s+', ' ', result).strip()
 
@@ -247,7 +230,12 @@ class JarvisTTS:
                 if re.search(pattern, text):
                     lang_key = next((k for k, v in VOICE_MAP.items() if v == voice_id), "hindi")
                     return voice_table.get(lang_key, voice_id)
-            return voice_table["hindi"]
+            if DEVANAGARI_RE.search(text):
+                return voice_table["hindi"]
+            words = set(re.findall(r"\b[a-z]+\b", text.lower()))
+            if words.intersection(k for k in HINGLISH_TO_DEVANAGARI if k != "hello"):
+                return voice_table["hindi"]
+            return voice_table["english"]
 
         if lowered in voice_table:
             return voice_table[lowered]
@@ -261,17 +249,15 @@ class JarvisTTS:
         except ImportError:
             raise ImportError("edge-tts library install nahi hai. Run: pip install edge-tts")
 
-        sanitized_text = CONTROL_CHARS_RE.sub("", text or "").strip()
-        if not sanitized_text:
-            raise ValueError("Text khali nahi hona chahiye.")
-
-        voice_name = self.resolve_voice(voice, sanitized_text, gender=gender)
+        voice_name = self.resolve_voice(voice, text or "", gender=gender)
         speech_rate = sanitize_rate(rate, default=self.rate)
         speech_pitch = sanitize_pitch(pitch, default="+0Hz")
         processed_text = clean_speech_flow(
-            sanitized_text,
-            convert_hinglish=voice_name.startswith("hi-IN-")
-        ) if voice_name.startswith(("hi-IN-", "en-IN-")) else sanitized_text
+            text or "",
+            convert_hinglish=voice_name.startswith("hi-IN-"),
+        )
+        if not processed_text:
+            raise ValueError("Text khali nahi hona chahiye.")
 
         # rate=+10% aur pitch=+0Hz dene se robotic pauses aur distortion khatam hota hai
         return edge_tts.Communicate(
