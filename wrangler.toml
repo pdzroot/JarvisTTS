@@ -1,6 +1,7 @@
 name = "jarvistts"
 main = "cloudflare/worker.js"
 compatibility_date = "2026-01-01"
+keep_vars = true
 
 [triggers]
 # Har 10 minute me Render /health ko ping karega taaki Render kabhi sleep na ho

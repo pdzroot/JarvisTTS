@@ -115,9 +115,18 @@ export default {
 
     const url = new URL(request.url);
 
-    // Public health check on Worker itself (never exposes renderBase URL)
+    // Public health check on Worker itself (never exposes renderBase URL or secret values)
     if (url.pathname === "/worker-health") {
-      return jsonResponse({ status: "ok", gateway: "cloudflare-worker" }, 200, corsHeaders);
+      return jsonResponse(
+        {
+          status: "ok",
+          gateway: "cloudflare-worker",
+          backend_auth_configured: Boolean((env.BACKEND_API_KEY || "").trim()),
+          app_auth_configured: Boolean((env.APP_API_KEY || "").trim()),
+        },
+        200,
+        corsHeaders
+      );
     }
 
     // Block scanners/probes on unknown paths at the edge
@@ -157,8 +166,9 @@ export default {
     const upstreamHeaders = new Headers();
     const contentType = request.headers.get("Content-Type");
     if (contentType) upstreamHeaders.set("Content-Type", contentType);
-    if (env.BACKEND_API_KEY) {
-      upstreamHeaders.set("x-api-key", env.BACKEND_API_KEY);
+    const backendKey = (env.BACKEND_API_KEY || "").trim();
+    if (backendKey) {
+      upstreamHeaders.set("x-api-key", backendKey);
     }
     const clientIp = request.headers.get("CF-Connecting-IP");
     if (clientIp) {
@@ -206,8 +216,9 @@ export default {
     if (!renderBase) return;
 
     const headers = { "User-Agent": "JarvisTTS-Cloudflare-KeepAlive" };
-    if (env.BACKEND_API_KEY) {
-      headers["x-api-key"] = env.BACKEND_API_KEY;
+    const backendKey = (env.BACKEND_API_KEY || "").trim();
+    if (backendKey) {
+      headers["x-api-key"] = backendKey;
     }
 
     ctx.waitUntil(
