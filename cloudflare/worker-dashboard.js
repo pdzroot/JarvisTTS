@@ -1,15 +1,25 @@
 /**
- * Jarvis TTS - Cloudflare Worker (Service Worker Format for Cloudflare Dashboard)
- * Works directly in Cloudflare Dashboard's default "Hello world" Worker editor
- * (No "export default" syntax, avoids Unexpected token 'export' error).
+ * Jarvis TTS - Hardened Cloudflare Worker (Service Worker Format for Dashboard Editor)
+ * Security & Privacy Features:
+ * 1. Strict Path & Method Allowlist (blocks /.env, /.git, /docs, /admin scanners at edge)
+ * 2. Constant-time API key check (APP_API_KEY) + backend secret forwarding (BACKEND_API_KEY)
+ * 3. Never leaks RENDER_URL or internal error messages
+ * 4. Respects private no-store Cache-Control (never caches private user conversations)
  */
 
 const DEFAULT_RENDER_URL = "https://jarvistts.onrender.com";
+const ALLOWED_PATHS = new Set(["/", "/health", "/audio", "/audio/stream", "/speak"]);
+
+const SECURITY_HEADERS = {
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "no-referrer",
+};
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, x-api-key",
+  "Access-Control-Allow-Headers": "Content-Type, x-api-key, Authorization",
 };
 
 function getEnvVar(name, fallback = "") {
@@ -28,24 +38,63 @@ function getRenderBaseUrl() {
 function jsonResponse(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { "Content-Type": "application/json", ...CORS_HEADERS },
+    headers: {
+      "Content-Type": "application/json",
+      ...SECURITY_HEADERS,
+      ...CORS_HEADERS,
+    },
   });
 }
 
-function isAuthorized(request, url) {
+async function timingSafeEqual(a, b) {
+  const enc = new TextEncoder();
+  const [hashA, hashB] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(a)),
+    crypto.subtle.digest("SHA-256", enc.encode(b)),
+  ]);
+  const bytesA = new Uint8Array(hashA);
+  const bytesB = new Uint8Array(hashB);
+  let diff = 0;
+  for (let i = 0; i < bytesA.length; i++) {
+    diff |= bytesA[i] ^ bytesB[i];
+  }
+  return diff === 0;
+}
+
+function extractBearer(authHeader) {
+  if (authHeader && authHeader.toLowerCase().startsWith("bearer ")) {
+    return authHeader.slice(7).trim();
+  }
+  return "";
+}
+
+async function isAuthorized(request, url) {
   const expected = getEnvVar("APP_API_KEY", "");
   if (!expected) return true;
   const provided = (
     request.headers.get("x-api-key") ||
+    extractBearer(request.headers.get("Authorization")) ||
     url.searchParams.get("key") ||
     ""
   ).trim();
-  return provided === expected;
+  if (!provided) return false;
+  return timingSafeEqual(provided, expected);
+}
+
+function stripOriginHeaders(headers) {
+  headers.delete("server");
+  headers.delete("x-render-origin-server");
+  headers.delete("rndr-id");
+  headers.delete("x-powered-by");
 }
 
 async function handleRequest(request, event) {
   if (request.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: CORS_HEADERS });
+    return new Response(null, { status: 204, headers: { ...SECURITY_HEADERS, ...CORS_HEADERS } });
+  }
+
+  if (request.method !== "GET" && request.method !== "POST") {
+    return jsonResponse({ error: "Method not allowed" }, 405);
   }
 
   const renderBase = getRenderBaseUrl();
@@ -55,27 +104,35 @@ async function handleRequest(request, event) {
     return jsonResponse({
       status: "ok",
       gateway: "cloudflare-service-worker",
-      render_url: renderBase,
     });
   }
 
-  if ((url.pathname === "/audio" || url.pathname === "/speak") && !isAuthorized(request, url)) {
-    return jsonResponse({ error: "Unauthorized: Invalid or missing API key" }, 401);
+  if (!ALLOWED_PATHS.has(url.pathname)) {
+    return jsonResponse({ error: "Not found" }, 404);
+  }
+
+  if (
+    (url.pathname === "/audio" || url.pathname === "/audio/stream" || url.pathname === "/speak") &&
+    !(await isAuthorized(request, url))
+  ) {
+    return jsonResponse({ error: "Unauthorized" }, 401);
   }
 
   const upstreamUrl = new URL(`${renderBase}${url.pathname}${url.search}`);
   upstreamUrl.searchParams.delete("key");
 
-  const isCacheableAudio =
+  const isGetAudio =
     request.method === "GET" && (url.pathname === "/audio" || url.pathname === "/speak");
 
   const cache = caches.default;
   const cacheKey = new Request(upstreamUrl.toString(), { method: "GET" });
 
-  if (isCacheableAudio) {
+  if (isGetAudio) {
     const cached = await cache.match(cacheKey);
     if (cached) {
       const hitHeaders = new Headers(cached.headers);
+      stripOriginHeaders(hitHeaders);
+      Object.entries(SECURITY_HEADERS).forEach(([k, v]) => hitHeaders.set(k, v));
       Object.entries(CORS_HEADERS).forEach(([k, v]) => hitHeaders.set(k, v));
       hitHeaders.set("X-Cache", "HIT");
       return new Response(cached.body, { status: cached.status, headers: hitHeaders });
@@ -87,20 +144,24 @@ async function handleRequest(request, event) {
   if (contentType) upstreamHeaders.set("Content-Type", contentType);
   const backendKey = getEnvVar("BACKEND_API_KEY", "");
   if (backendKey) upstreamHeaders.set("x-api-key", backendKey);
+  const clientIp = request.headers.get("CF-Connecting-IP");
+  if (clientIp) upstreamHeaders.set("CF-Connecting-IP", clientIp);
 
   const upstreamInit = { method: request.method, headers: upstreamHeaders };
-  if (request.method !== "GET" && request.method !== "HEAD") {
+  if (request.method === "POST") {
     upstreamInit.body = await request.arrayBuffer();
   }
 
   let upstreamRes;
   try {
     upstreamRes = await fetch(upstreamUrl.toString(), upstreamInit);
-  } catch (err) {
-    return jsonResponse({ error: `Failed to reach Render: ${err.message}` }, 502);
+  } catch (_) {
+    return jsonResponse({ error: "Upstream service temporarily unavailable" }, 502);
   }
 
   const resHeaders = new Headers(upstreamRes.headers);
+  stripOriginHeaders(resHeaders);
+  Object.entries(SECURITY_HEADERS).forEach(([k, v]) => resHeaders.set(k, v));
   Object.entries(CORS_HEADERS).forEach(([k, v]) => resHeaders.set(k, v));
   resHeaders.set("X-Cache", "MISS");
 
@@ -109,7 +170,8 @@ async function handleRequest(request, event) {
     headers: resHeaders,
   });
 
-  if (isCacheableAudio && upstreamRes.ok) {
+  const cacheControl = (upstreamRes.headers.get("Cache-Control") || "").toLowerCase();
+  if (isGetAudio && upstreamRes.ok && cacheControl.includes("public")) {
     event.waitUntil(cache.put(cacheKey, response.clone()));
   }
 

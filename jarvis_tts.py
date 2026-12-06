@@ -134,9 +134,37 @@ WORD_FLOW_FIXES = {
     r"\bpyaar\b": "प्यार",
 }
 
+ALLOWED_VOICE_ID_RE = re.compile(r"^[a-z]{2,3}-[A-Z]{2}-[A-Za-z0-9]+Neural$")
+VALID_RATE_RE = re.compile(r"^([+-]?\d{1,2})%$")
+VALID_PITCH_RE = re.compile(r"^([+-]?\d{1,2})Hz$")
+CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def sanitize_rate(rate: str, default: str = "+10%") -> str:
+    """Validate and clamp TTS rate percentage to safe [-50%, +50%] bounds."""
+    if not rate:
+        return default
+    match = VALID_RATE_RE.match(rate.strip())
+    if not match:
+        raise ValueError("Invalid rate format. Use e.g. '+10%' or '-5%'.")
+    val = max(-50, min(50, int(match.group(1))))
+    return f"{val:+d}%"
+
+
+def sanitize_pitch(pitch: str, default: str = "+0Hz") -> str:
+    """Validate and clamp TTS pitch to safe [-20Hz, +20Hz] bounds."""
+    if not pitch:
+        return default
+    match = VALID_PITCH_RE.match(pitch.strip())
+    if not match:
+        raise ValueError("Invalid pitch format. Use e.g. '+0Hz'.")
+    val = max(-20, min(20, int(match.group(1))))
+    return f"{val:+d}Hz"
+
+
 def clean_speech_flow(text: str) -> str:
     """Extra pauses aur stuttering ko remove karke natural sentence flow banata hai."""
-    result = text
+    result = CONTROL_CHARS_RE.sub("", text)
     # Multiple exclamation marks ya question marks ko normalise karein taaki lambi pause na ho
     result = re.sub(r'[!]{2,}', '!', result)
     result = re.sub(r'[?]{2,}', '?', result)
@@ -153,7 +181,7 @@ class JarvisTTS:
         self.rate = rate  # +10% natural human casual speaking speed
 
     def resolve_voice(self, voice: str = None, text: str = None, gender: str = "female") -> str:
-        """Resolve a language key, alias, 'auto', or explicit Edge voice ID."""
+        """Resolve a language key, alias, 'auto', or allowlisted Edge voice ID."""
         selected = (voice or self.voice or "hindi").strip()
         lowered = selected.lower()
         voice_table = MALE_VOICE_MAP if (gender or "").strip().lower() == "male" else VOICE_MAP
@@ -169,7 +197,7 @@ class JarvisTTS:
 
         if lowered in voice_table:
             return voice_table[lowered]
-        if "-" in selected:
+        if ALLOWED_VOICE_ID_RE.match(selected):
             return selected
         return voice_table["hindi"]
 
@@ -179,19 +207,21 @@ class JarvisTTS:
         except ImportError:
             raise ImportError("edge-tts library install nahi hai. Run: pip install edge-tts")
 
-        if not text or not text.strip():
+        sanitized_text = CONTROL_CHARS_RE.sub("", text or "").strip()
+        if not sanitized_text:
             raise ValueError("Text khali nahi hona chahiye.")
 
-        voice_name = self.resolve_voice(voice, text, gender=gender)
-        speech_rate = rate or self.rate
-        processed_text = clean_speech_flow(text) if voice_name.startswith(("hi-IN-", "en-IN-")) else text.strip()
+        voice_name = self.resolve_voice(voice, sanitized_text, gender=gender)
+        speech_rate = sanitize_rate(rate, default=self.rate)
+        speech_pitch = sanitize_pitch(pitch, default="+0Hz")
+        processed_text = clean_speech_flow(sanitized_text) if voice_name.startswith(("hi-IN-", "en-IN-")) else sanitized_text
 
         # rate=+10% aur pitch=+0Hz dene se robotic pauses aur distortion khatam hota hai
         return edge_tts.Communicate(
             text=processed_text,
             voice=voice_name,
             rate=speech_rate,
-            pitch=pitch,
+            pitch=speech_pitch,
         )
 
     async def stream_audio_chunks_async(self, text: str, voice: str = None, rate: str = None, pitch: str = "+0Hz", gender: str = "female"):
