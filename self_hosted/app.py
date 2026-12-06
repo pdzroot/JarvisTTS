@@ -11,14 +11,16 @@ import os
 # Disable Gradio's internal Node.js SSR server BEFORE importing gradio so port 7860 doesn't conflict with uvicorn
 os.environ["GRADIO_SSR_MODE"] = "False"
 
-# Import spaces BEFORE torch/engine so ZeroGPU hardware (if selected) initializes cleanly
+# Import spaces BEFORE torch/engine so ZeroGPU hardware initializes cleanly
 try:
     import spaces
-
-    gpu_decorator = spaces.GPU
 except ImportError:
-    def gpu_decorator(fn):
-        return fn
+    class _NoOpSpaces:
+        @staticmethod
+        def GPU(fn=None, **_kwargs):
+            return fn if fn is not None else (lambda f: f)
+
+    spaces = _NoOpSpaces()
 
 import asyncio
 import hmac
@@ -283,8 +285,8 @@ async def audio_stream_post(
 
 
 # ---------------- GRADIO TEST UI (Mounted at "/") ----------------
-@gpu_decorator
-async def ui_generate_tts(text: str, voice: str, emotion: str, gender: str, api_key_input: str):
+@spaces.GPU(duration=60)
+def ui_generate_tts(text: str, voice: str, emotion: str, gender: str, api_key_input: str):
     if API_KEY:
         provided = (api_key_input or "").strip()
         if not provided or not hmac.compare_digest(provided, API_KEY):
@@ -292,15 +294,14 @@ async def ui_generate_tts(text: str, voice: str, emotion: str, gender: str, api_
     if not text or not text.strip():
         raise gr.Error("Please enter some text first.")
 
-    audio_bytes = await engine.generate_audio_bytes_async(
+    wav_bytes = engine.synthesize_wav_sync(
         text=text,
         voice=voice,
         emotion=emotion,
         gender=gender,
-        output_format="mp3",
     )
-    with tempfile.NamedTemporaryFile(dir="/tmp", suffix=".mp3", delete=False) as tmp:
-        tmp.write(audio_bytes)
+    with tempfile.NamedTemporaryFile(dir="/tmp", suffix=".wav", delete=False) as tmp:
+        tmp.write(wav_bytes)
         return tmp.name
 
 
