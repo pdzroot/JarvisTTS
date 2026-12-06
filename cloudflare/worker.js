@@ -210,10 +210,19 @@ export default {
     return response;
   },
 
-  // Cron Trigger: Runs every 10 minutes to keep Render awake (prevents 15-min idle sleep)
+  // Cron Trigger: Runs every 10 minutes to keep primary backend + Render (KEEP_ALIVE_URLS) awake
   async scheduled(event, env, ctx) {
+    const targets = new Set();
     const renderBase = getRenderBaseUrl(env);
-    if (!renderBase) return;
+    if (renderBase) targets.add(renderBase);
+
+    const extraUrls = (env.KEEP_ALIVE_URLS || "")
+      .split(",")
+      .map((u) => u.trim().replace(/\/+$/, ""))
+      .filter(Boolean);
+    extraUrls.forEach((u) => targets.add(u));
+
+    if (targets.size === 0) return;
 
     const headers = { "User-Agent": "JarvisTTS-Cloudflare-KeepAlive" };
     const backendKey = (env.BACKEND_API_KEY || "").trim();
@@ -222,10 +231,14 @@ export default {
     }
 
     ctx.waitUntil(
-      fetch(`${renderBase}/health`, {
-        method: "GET",
-        headers,
-      }).catch(() => null)
+      Promise.allSettled(
+        Array.from(targets).map((base) =>
+          fetch(`${base}/health`, {
+            method: "GET",
+            headers,
+          }).catch(() => null)
+        )
+      )
     );
   },
 };

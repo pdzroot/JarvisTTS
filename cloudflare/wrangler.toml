@@ -8,6 +8,7 @@ crons = ["*/10 * * * *"]
 
 [vars]
 RENDER_URL = "https://aihelpagent-geniustts.hf.space"
+KEEP_ALIVE_URLS = "https://jarvistts.onrender.com"
 
 # For secrets, run:
 # npx wrangler secret put APP_API_KEY

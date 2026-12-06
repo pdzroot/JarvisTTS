@@ -9,3 +9,4 @@ crons = ["*/10 * * * *"]
 
 [vars]
 RENDER_URL = "https://aihelpagent-geniustts.hf.space"
+KEEP_ALIVE_URLS = "https://jarvistts.onrender.com"

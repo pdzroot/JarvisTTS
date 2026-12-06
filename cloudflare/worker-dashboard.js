@@ -183,11 +183,25 @@ addEventListener("fetch", (event) => {
 });
 
 addEventListener("scheduled", (event) => {
+  const targets = new Set();
   const renderBase = getRenderBaseUrl();
+  if (renderBase) targets.add(renderBase);
+
+  const extraUrls = getEnvVar("KEEP_ALIVE_URLS", "https://jarvistts.onrender.com")
+    .split(",")
+    .map((u) => u.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+  extraUrls.forEach((u) => targets.add(u));
+
+  const headers = { "User-Agent": "JarvisTTS-Cloudflare-KeepAlive" };
+  const backendKey = getEnvVar("BACKEND_API_KEY", "");
+  if (backendKey) headers["x-api-key"] = backendKey;
+
   event.waitUntil(
-    fetch(`${renderBase}/health`, {
-      method: "GET",
-      headers: { "User-Agent": "JarvisTTS-Cloudflare-KeepAlive" },
-    }).catch(() => null)
+    Promise.allSettled(
+      Array.from(targets).map((base) =>
+        fetch(`${base}/health`, { method: "GET", headers }).catch(() => null)
+      )
+    )
   );
 });
