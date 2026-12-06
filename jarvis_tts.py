@@ -116,7 +116,7 @@ HINGLISH_TO_DEVANAGARI = {
     "intezar": "इंतज़ार", "ishq": "इश्क़", "iska": "इसका", "iske": "इसके", "iski": "इसकी",
     "isliye": "इसलिए", "itna": "इतना", "itni": "इतनी", "ja": "जा", "jaana": "जाना",
     "jaan": "जान", "jaanu": "जानू", "jaao": "जाओ", "jab": "जब", "jahan": "जहाँ",
-    "jaldi": "जल्दी", "jao": "जाओ", "jaroori": "ज़रूरी", "jhooth": "झूठ", "ji": "जी",
+    "jaldi": "जल्दी", "jama": "जमा", "jao": "जाओ", "jaroori": "ज़रूरी", "jhooth": "झूठ", "ji": "जी",
     "jiska": "जिसका", "jitna": "जितना", "jitni": "जितनी", "jyada": "ज़्यादा", "kaam": "काम",
     "kab": "कब", "kabhi": "कभी", "kahan": "कहाँ", "kaho": "कहो", "kaisa": "कैसा",
     "kaise": "कैसे", "kaisi": "कैसी", "kal": "कल", "kam": "कम", "kar": "कर",
@@ -193,10 +193,32 @@ def sanitize_pitch(pitch: str, default: str = "+0Hz") -> str:
     return f"{val:+d}Hz"
 
 
+def _normalize_indian_numbers_and_ids(text: str) -> str:
+    """Inaya-style Indian currency (₹2,800 -> 2800 रुपये) and OTP/ID digit-by-digit formatting."""
+    # ₹2,800 / Rs. 2,800 -> 2800 रुपये
+    result = re.sub(
+        r"(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d+)?)",
+        lambda m: f"{m.group(1).replace(',', '')} रुपये",
+        text,
+        flags=re.IGNORECASE,
+    )
+    # Remove commas inside plain numbers like 2,800 -> 2800
+    result = re.sub(r"\b(\d{1,3}(?:,\d{2,3})+)\b", lambda m: m.group(1).replace(",", ""), result)
+
+    # Read OTP / PIN / ID / Order numbers digit by digit (e.g. OTP 4821 -> OTP 4 8 2 1)
+    id_re = re.compile(
+        r"\b(otp|pin|id|code|no\.?|number|खाता|ओटीपी|पिन|नंबर)\s*[:#-]?\s*(\d{3,})\b",
+        re.IGNORECASE,
+    )
+    result = id_re.sub(lambda m: f"{m.group(1)} {' '.join(m.group(2))}", result)
+    return result
+
+
 def clean_speech_flow(text: str, convert_hinglish: bool = True) -> str:
-    """Extra pauses, emojis, markdown aur stuttering ko remove karke natural sentence flow banata hai."""
+    """Extra pauses, emojis, markdown aur stuttering ko remove karke natural Hindi girl flow banata hai."""
     result = CONTROL_CHARS_RE.sub("", text)
     result = EMOJI_RE.sub(" ", result)
+    result = _normalize_indian_numbers_and_ids(result)
     result = re.sub(r'[!]{2,}', '!', result)
     result = re.sub(r'[?]{2,}', '?', result)
     result = re.sub(r'[\.]{2,}', ', ', result)
@@ -213,35 +235,13 @@ def clean_speech_flow(text: str, convert_hinglish: bool = True) -> str:
     return re.sub(r'\s+', ' ', result).strip()
 
 class JarvisTTS:
-    def __init__(self, voice="hindi", rate="+10%"):
-        self.voice = voice
-        self.rate = rate  # +10% natural human casual speaking speed
+    def __init__(self, voice="hindi", rate="+5%"):
+        self.voice = "hindi"
+        self.rate = rate  # +5% natural Inaya-style Hindi girl conversational pace
 
     def resolve_voice(self, voice: str = None, text: str = None, gender: str = "female") -> str:
-        """Resolve a language key, alias, 'auto', or allowlisted Edge voice ID."""
-        selected = (voice or self.voice or "hindi").strip()
-        lowered = selected.lower()
-        voice_table = MALE_VOICE_MAP if (gender or "").strip().lower() == "male" else VOICE_MAP
-
-        if lowered == "auto" and text:
-            if any(marker in text for marker in NEPALI_MARKERS) or NEPALI_CHA_RE.search(text):
-                return voice_table["nepali"]
-            for pattern, voice_id in SCRIPT_VOICE_PATTERNS:
-                if re.search(pattern, text):
-                    lang_key = next((k for k, v in VOICE_MAP.items() if v == voice_id), "hindi")
-                    return voice_table.get(lang_key, voice_id)
-            if DEVANAGARI_RE.search(text):
-                return voice_table["hindi"]
-            words = set(re.findall(r"\b[a-z]+\b", text.lower()))
-            if words.intersection(k for k in HINGLISH_TO_DEVANAGARI if k != "hello"):
-                return voice_table["hindi"]
-            return voice_table["english"]
-
-        if lowered in voice_table:
-            return voice_table[lowered]
-        if ALLOWED_VOICE_ID_RE.match(selected):
-            return selected
-        return voice_table["hindi"]
+        """Render fixed to Hindi Girl Voice only (hi-IN-SwaraNeural)."""
+        return VOICE_MAP["hindi"]
 
     def _build_communicate(self, text: str, voice: str = None, rate: str = None, pitch: str = "+0Hz", gender: str = "female"):
         try:

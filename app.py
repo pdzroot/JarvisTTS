@@ -33,16 +33,16 @@ MAX_TRACKED_IPS = 2000
 raw_origins = os.getenv("ALLOWED_ORIGINS", "").strip()
 ALLOWED_ORIGINS = [o.strip() for o in raw_origins.split(",") if o.strip()]
 
-# Natural speed modulation without pitch shift so voice never sounds metallic/robotic
+# Natural Inaya-style conversational pace without pitch shift
 EMOTION_RATE_MAP = {
-    "normal": "+14%",
-    "happy": "+16%",
-    "playful": "+15%",
-    "romantic": "+7%",
-    "sad": "+2%",
+    "normal": "+5%",
+    "happy": "+9%",
+    "playful": "+8%",
+    "romantic": "+0%",
+    "sad": "-4%",
 }
 
-tts_engine = JarvisTTS(voice="hindi", rate="+10%")
+tts_engine = JarvisTTS(voice="hindi", rate="+5%")
 _rate_buckets: dict[str, deque[float]] = defaultdict(deque)
 
 app = FastAPI(
@@ -219,9 +219,10 @@ async def synthesize_streaming_response(
 async def root():
     return {
         "status": "online",
-        "service": "Jarvis Multilingual TTS API",
-        "supported_voices": sorted(set(VOICE_MAP.keys())),
-        "supported_genders": ["female", "male"],
+        "service": "Jarvis Hindi Girl TTS API",
+        "voice": "hi-IN-SwaraNeural",
+        "supported_voices": ["hindi"],
+        "supported_genders": ["female"],
         "supported_emotions": list(EMOTION_RATE_MAP.keys()),
     }
 
@@ -248,13 +249,12 @@ async def audio_get(
 ):
     verify_api_key(x_api_key, key, authorization)
     enforce_rate_limit(request)
-    selected_voice = lang or voice
     return await synthesize_response(
         text,
-        selected_voice,
+        "hindi",
         emotion,
         rate,
-        gender=gender,
+        gender="female",
         private_no_store=not ALLOW_PUBLIC_CACHE,
     )
 
@@ -270,13 +270,12 @@ async def audio_post(
 ):
     verify_api_key(x_api_key, key, authorization)
     enforce_rate_limit(request)
-    selected_voice = payload.lang or payload.voice
     return await synthesize_response(
         payload.text,
-        selected_voice,
+        "hindi",
         payload.emotion,
         payload.rate,
-        gender=payload.gender,
+        gender="female",
         private_no_store=True,
     )
 
@@ -291,11 +290,10 @@ async def audio_stream_post(
 ):
     verify_api_key(x_api_key, key, authorization)
     enforce_rate_limit(request)
-    selected_voice = payload.lang or payload.voice
     return await synthesize_streaming_response(
         payload.text,
-        selected_voice,
+        "hindi",
         payload.emotion,
         payload.rate,
-        gender=payload.gender,
+        gender="female",
     )
