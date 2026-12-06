@@ -1,0 +1,10 @@
+name = "jarvistts"
+main = "cloudflare/worker.js"
+compatibility_date = "2026-01-01"
+
+[triggers]
+# Har 10 minute me Render /health ko ping karega taaki Render kabhi sleep na ho
+crons = ["*/10 * * * *"]
+
+[vars]
+RENDER_URL = "https://jarvistts.onrender.com"

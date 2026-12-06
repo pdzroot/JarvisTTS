@@ -1,4 +1,4 @@
-name = "jarvis-tts-gateway"
+name = "jarvistts"
 main = "worker.js"
 compatibility_date = "2026-01-01"
 
@@ -7,8 +7,7 @@ compatibility_date = "2026-01-01"
 crons = ["*/10 * * * *"]
 
 [vars]
-# Replace this with your live Render URL after deploying on Render
-RENDER_URL = "https://jarvis-tts-api.onrender.com"
+RENDER_URL = "https://jarvistts.onrender.com"
 
 # For secrets, run:
 # npx wrangler secret put APP_API_KEY
