@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""
+Jarvis Natural Fluent Human Girl TTS Engine
+Smooth continuous speech with zero robotic pauses and natural conversational pace.
+"""
+
+import sys
+import os
+import json
+import asyncio
+import subprocess
+import shutil
+import re
+from pathlib import Path
+
+CONFIG_PATH = Path(__file__).parent / "voices_config.json"
+DEFAULT_OUTPUT = Path(__file__).parent / "output.mp3"
+
+VOICE_MAP = {
+    "hindi": "hi-IN-SwaraNeural",
+    "hi": "hi-IN-SwaraNeural",
+    "nepali": "ne-NP-HemkalaNeural",
+    "ne": "ne-NP-HemkalaNeural",
+    "np": "ne-NP-HemkalaNeural",
+    "english": "en-IN-NeerjaExpressiveNeural",
+    "en": "en-IN-NeerjaExpressiveNeural",
+    "bengali": "bn-IN-TanishaaNeural",
+    "bn": "bn-IN-TanishaaNeural",
+    "tamil": "ta-IN-PallaviNeural",
+    "ta": "ta-IN-PallaviNeural",
+    "telugu": "te-IN-ShrutiNeural",
+    "te": "te-IN-ShrutiNeural",
+    "marathi": "mr-IN-AarohiNeural",
+    "mr": "mr-IN-AarohiNeural",
+    "gujarati": "gu-IN-DhwaniNeural",
+    "gu": "gu-IN-DhwaniNeural",
+    "kannada": "kn-IN-SapnaNeural",
+    "kn": "kn-IN-SapnaNeural",
+    "malayalam": "ml-IN-SobhanaNeural",
+    "ml": "ml-IN-SobhanaNeural",
+    "urdu": "ur-IN-GulNeural",
+    "ur": "ur-IN-GulNeural",
+}
+
+SCRIPT_VOICE_PATTERNS = (
+    (r"[\u0980-\u09FF]", "bn-IN-TanishaaNeural"),
+    (r"[\u0B80-\u0BFF]", "ta-IN-PallaviNeural"),
+    (r"[\u0C00-\u0C7F]", "te-IN-ShrutiNeural"),
+    (r"[\u0A80-\u0AFF]", "gu-IN-DhwaniNeural"),
+    (r"[\u0C80-\u0CFF]", "kn-IN-SapnaNeural"),
+    (r"[\u0D00-\u0D7F]", "ml-IN-SobhanaNeural"),
+    (r"[\u0600-\u06FF]", "ur-IN-GulNeural"),
+)
+
+NEPALI_MARKERS = ("नेपाल", "हजुर", "गर्छु", "सक्छु", "छ", "लागेको", "धेरै", "मलाई", "नेपाली")
+
+# Hinglish ko natural Devanagari me convert karna taaki words me flow bane aur rukawat na aaye
+WORD_FLOW_FIXES = {
+    r"\bhello\b": "हेलो",
+    r"\bbabu\b": "बाबू",
+    r"\bjaanu\b": "जानू",
+    r"\bkahan\b": "कहाँ",
+    r"\bthe\b": "थे",
+    r"\baap\b": "आप",
+    r"\bitni\b": "इतनी",
+    r"\bder\b": "देर",
+    r"\bse\b": "से",
+    r"\bmaine\b": "मैंने",
+    r"\baapko\b": "आपको",
+    r"\bbohot\b": "बहुत",
+    r"\bmiss\b": "मिस",
+    r"\bkiya\b": "किया",
+    r"\bchaliye\b": "चलिए",
+    r"\bbataiye\b": "बताइए",
+    r"\bkhana\b": "खाना",
+    r"\bkhaya\b": "खाया",
+    r"\bya\b": "या",
+    r"\bnahi\b": "नहीं",
+    r"\bbharat\b": "भारत",
+    r"\bnamaste\b": "नमस्ते",
+    r"\bshukriya\b": "शुक्रिया",
+}
+
+def clean_speech_flow(text: str) -> str:
+    """Extra pauses aur stuttering ko remove karke natural sentence flow banata hai."""
+    result = text
+    # Multiple exclamation marks ya question marks ko normalise karein taaki lambi pause na ho
+    result = re.sub(r'[!]{2,}', '!', result)
+    result = re.sub(r'[?]{2,}', '?', result)
+    result = re.sub(r'[\.]{2,}', ' ', result)
+
+    for pattern, replacement in WORD_FLOW_FIXES.items():
+        result = re.sub(pattern, replacement, result, flags=re.IGNORECASE)
+
+    return result
+
+class JarvisTTS:
+    def __init__(self, voice="hindi", rate="+10%"):
+        self.voice = voice
+        self.rate = rate  # +10% natural human casual speaking speed
+
+    def resolve_voice(self, voice: str = None, text: str = None) -> str:
+        """Resolve a language key, alias, 'auto', or explicit Edge voice ID."""
+        selected = (voice or self.voice or "hindi").strip()
+        lowered = selected.lower()
+
+        if lowered == "auto" and text:
+            if any(marker in text for marker in NEPALI_MARKERS):
+                return VOICE_MAP["nepali"]
+            for pattern, voice_id in SCRIPT_VOICE_PATTERNS:
+                if re.search(pattern, text):
+                    return voice_id
+            return VOICE_MAP["hindi"]
+
+        if lowered in VOICE_MAP:
+            return VOICE_MAP[lowered]
+        if "-" in selected:
+            return selected
+        return VOICE_MAP["hindi"]
+
+    def _build_communicate(self, text: str, voice: str = None, rate: str = None, pitch: str = "+0Hz"):
+        try:
+            import edge_tts
+        except ImportError:
+            raise ImportError("edge-tts library install nahi hai. Run: pip install edge-tts")
+
+        if not text or not text.strip():
+            raise ValueError("Text khali nahi hona chahiye.")
+
+        voice_name = self.resolve_voice(voice, text)
+        speech_rate = rate or self.rate
+        processed_text = clean_speech_flow(text) if voice_name.startswith(("hi-IN-", "en-IN-")) else text.strip()
+
+        # rate=+10% aur pitch=+0Hz dene se robotic pauses aur distortion khatam hota hai
+        return edge_tts.Communicate(
+            text=processed_text,
+            voice=voice_name,
+            rate=speech_rate,
+            pitch=pitch,
+        )
+
+    async def generate_audio_bytes_async(self, text: str, voice: str = None, rate: str = None, pitch: str = "+0Hz") -> bytes:
+        """Generate MP3 audio directly in memory for low-latency API streaming."""
+        communicate = self._build_communicate(text, voice=voice, rate=rate, pitch=pitch)
+        chunks = []
+        async for chunk in communicate.stream():
+            if chunk["type"] == "audio":
+                chunks.append(chunk["data"])
+        if not chunks:
+            raise RuntimeError("TTS engine se koi audio receive nahi hui.")
+        return b"".join(chunks)
+
+    async def generate_audio_async(self, text: str, output_path: str = None, voice: str = None, rate: str = None) -> str:
+        output_file = output_path or str(DEFAULT_OUTPUT)
+        communicate = self._build_communicate(text, voice=voice, rate=rate)
+        await communicate.save(output_file)
+        return output_file
+
+    def generate_audio(self, text: str, output_path: str = None, voice: str = None, rate: str = None) -> str:
+        return asyncio.run(self.generate_audio_async(text, output_path, voice, rate))
+
+    def play_audio(self, audio_file: str) -> bool:
+        players = ["mpv", "termux-media-player", "ffplay", "aplay"]
+        for player in players:
+            if shutil.which(player):
+                try:
+                    if player == "termux-media-player":
+                        subprocess.run([player, "play", audio_file], check=True)
+                    else:
+                        subprocess.run([player, "--no-video", "--really-quiet", audio_file], check=True)
+                    return True
+                except Exception as e:
+                    print(f"Error playing with {player}: {e}")
+                    
+        print(f"[!] Audio file save ho gayi hai: {audio_file}")
+        return False
+
+    def speak(self, text: str, voice: str = None, rate: str = None, play: bool = True) -> str:
+        audio_file = self.generate_audio(text, voice=voice, rate=rate)
+        if play:
+            self.play_audio(audio_file)
+        return audio_file
+
+
+def main():
+    tts = JarvisTTS()
+    text = "हेलो बाबू, कहाँ थे आप इतनी देर से? मैंने आपको बहुत मिस किया, आपने खाना खाया या नहीं?"
+    output_file = tts.speak(text)
+    print(f"[✓] Fluent speech audio saved to: {output_file}")
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,12 @@
+{
+  "name": "jarvis-tts",
+  "version": "1.0.0",
+  "description": "High-quality neural TTS engine for Jarvis on Android/Termux",
+  "main": "jarvis_tts.js",
+  "scripts": {
+    "speak:py": "python3 jarvis_tts.py"
+  },
+  "keywords": ["jarvis", "tts", "speech", "edge-tts"],
+  "author": "",
+  "license": "MIT"
+}

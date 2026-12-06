@@ -1,0 +1,29 @@
+{
+  "default_voice": "swara_pure",
+  "human_voices": {
+    "swara_pure": {
+      "name": "hi-IN-SwaraNeural",
+      "description": "Swara Pure - Natural Hindi/Hinglish girl voice (Zero pitch distortion)",
+      "rate": "+0%",
+      "pitch": "+0Hz"
+    },
+    "uzma_warm": {
+      "name": "ur-PK-UzmaNeural",
+      "description": "Uzma Warm - Ultra-soft, breathy & affectionate human voice",
+      "rate": "+0%",
+      "pitch": "+0Hz"
+    },
+    "neerja_expressive": {
+      "name": "en-IN-NeerjaExpressiveNeural",
+      "description": "Neerja Expressive - Modern conversational Indian girl voice",
+      "rate": "+0%",
+      "pitch": "+0Hz"
+    }
+  },
+  "sound_tuning": {
+    "natural": {
+      "pitch": "+0Hz",
+      "rate": "+0%"
+    }
+  }
+}

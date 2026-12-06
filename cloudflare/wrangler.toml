@@ -1,0 +1,15 @@
+name = "jarvis-tts-gateway"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[triggers]
+# Ping Render /health every 10 minutes so free Render never sleeps (idle timeout is 15 min)
+crons = ["*/10 * * * *"]
+
+[vars]
+# Replace this with your live Render URL after deploying on Render
+RENDER_URL = "https://jarvis-tts-api.onrender.com"
+
+# For secrets, run:
+# npx wrangler secret put APP_API_KEY
+# npx wrangler secret put BACKEND_API_KEY
